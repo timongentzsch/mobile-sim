@@ -7,7 +7,8 @@ repo="https://github.com/timongentzsch/mobile-sim.git"
 
 command -v xcrun >/dev/null || { echo "mobile-sim needs Xcode (xcode-select --install is not enough: install Xcode.app)" >&2; exit 1; }
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
+# Run as a file from a checkout: use it. Piped from curl there is no file, so clone.
+here=""; [[ -f "${BASH_SOURCE[0]:-}" ]] && here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -n "$here" && -f "$here/mobile" && -d "$here/.git" ]]; then
   home="$here"
 else
