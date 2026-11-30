@@ -126,16 +126,23 @@ cmd_statusbar() {   # SystemUI demo mode
 # Web (Chrome DevTools)
 cmd_tapel() { web tapel "$@"; }
 cmd_reset_site() { web clear "$@"; }
-cmd_offline() {   # held by a background DevTools session on the page and its service workers
-  local pid; pid=$(state_get offline)
+cmd_network() {   # held by a background DevTools session on the page and its service workers
+  local pid; pid=$(state_get network)
+  [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; state_rm network
   case "${1:-}" in
-    on)
-      [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
-      MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" offline "${@:2}" > "$STATE_DIR/offline.log" 2>&1 &
-      state_set offline "$!"; sleep 1.5; cat "$STATE_DIR/offline.log" ;;
-    off) [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; state_rm offline; echo "online" ;;
-    *) [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && echo "offline" || echo "online" ;;
+    online) echo "online" ;;
+    offline|slow-3g|fast-3g|4g)
+      MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" network "$@" > "$STATE_DIR/network.log" 2>&1 &
+      state_set network "$!"; sleep 1.5; cat "$STATE_DIR/network.log" ;;
+    *) die "network offline|slow-3g|fast-3g|4g|online" ;;
   esac
+}
+cmd_clipboard() {   # through the Chrome page in front (Android has no adb clipboard command)
+  [[ $# -gt 0 ]] && { web clipboard "$1"; return; }
+  web clipboard > "$STATE_DIR/clipboard" 2>&1 & local pid=$! hit
+  sleep 1.5   # a first read raises Chrome's paste permission prompt: answer it
+  if kill -0 "$pid" 2>/dev/null; then hit=$(screen_text | find_text Allow exact); [[ -n "$hit" ]] && hid tap $hit; fi
+  wait "$pid"; local rc=$?; cat "$STATE_DIR/clipboard"; return $rc
 }
 cmd_push_permission() {
   # Android's permission for Chrome (13+), then the site's: Chrome ignores DevTools grants, so the page asks
@@ -151,7 +158,8 @@ cmd_push_permission() {
 cmd_push() {   # runs the service worker's push handler; event.data is {title, body}
   web push "{\"title\":\"$(json_escape "${1:?push TITLE [BODY]}")\",\"body\":\"$(json_escape "${2:-}")\"}"
 }
-cmd_uninstall() { die "uninstall: remove the Home Screen icon (long press > Remove), or adb uninstall the WebAPK package"; }
+cmd_install() { adb install -r "${1:?install APP.apk}" | tail -1; }
+cmd_uninstall() { adb uninstall "${1:?uninstall PACKAGE (installed web apps: org.chromium.webapk.*; plain shortcuts are removed on the Home Screen)}"; }
 
 # Stats and video
 cmd_stats() { ash top -b -n 1 -o PID,%CPU,RES,NAME | awk -v m="${1:-}" 'NR <= 5 || (m != "" && index(tolower($0), tolower(m)))' | head -25; }

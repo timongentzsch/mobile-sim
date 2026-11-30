@@ -1,11 +1,11 @@
 // droidweb: Chrome on an Android emulator/device through the Chrome DevTools Protocol (Foundation's
 // URLSessionWebSocketTask, no dependencies). The `mobile` front end forwards Chrome's devtools socket.
 //   pages · eval [-p MATCH] JS · console [-p MATCH] [sec] · reload · tapel [-p MATCH] SELECTOR · perf [-p MATCH] [sec]
-//   net [-p MATCH] [sec] [reload] · offline (held until killed) · push DATA · clear
+//   net [-p MATCH] [sec] [reload] · network PROFILE (held until killed) · push DATA · clear · clipboard [TEXT]
 // MATCH picks a page by URL or title substring; default: the visible tab. Port: MOBILE_CDP_PORT.
 import Foundation
 
-guard let cmd = args.first else { die("usage: droidweb pages|eval|console|reload|tapel|perf|net|offline|push|clear ...") }
+guard let cmd = args.first else { die("usage: droidweb pages|eval|console|reload|tapel|perf|net|network|push|clear|clipboard ...") }
 var params = Array(args.dropFirst())
 var match: String?
 if let i = params.firstIndex(of: "-p"), i + 1 < params.count { match = params[i + 1]; params.removeSubrange(i...(i + 1)) }
@@ -218,18 +218,30 @@ case "net":
   if params.contains("reload") { cdp.call("Page.reload") }
   cdp.pump(secs)
   printRequests(order, reqs, pageURL: page.url, seconds: secs)
-case "offline":
-  // Offline for the page and every service worker of its origin, held while this process lives
-  // (DevTools drops emulation when its client disconnects). `droid offline off` ends it.
-  var conns = [cdp]
-  for t in all where t.type == "service_worker" && t.url.hasPrefix(origin) { conns.append(CDP(t.ws)) }
+case "network":
+  // Network conditions for the page and every service worker of its origin, held while this process lives
+  // (DevTools drops emulation when its client disconnects). Presets follow Chrome DevTools' throttling menu.
+  let presets: [String: (offline: Bool, latency: Double, down: Double, up: Double)] = [
+    "offline": (true, 0, -1, -1), "slow-3g": (false, 2000, 50_000, 50_000),
+    "fast-3g": (false, 563, 180_000, 84_375), "4g": (false, 170, 1_125_000, 375_000)]
+  guard let name = params.first, let p = presets[name] else { die("network \(presets.keys.sorted().joined(separator: "|"))") }
+  // An idle service worker is stopped and not listed: wake it with a request, then attach (an attached
+  // DevTools session keeps it running, so the conditions hold).
+  _ = evalValue(cdp, "navigator.serviceWorker && navigator.serviceWorker.controller && fetch(location.href, {method: 'HEAD', cache: 'no-store'}).catch(() => 0), 1")
+  var workers: [Target] = []
+  for _ in 0..<10 {
+    workers = targets().filter { $0.type == "service_worker" && $0.url.hasPrefix(origin) }
+    if !workers.isEmpty || evalValue(cdp, "!!(navigator.serviceWorker && navigator.serviceWorker.controller)") as? Bool != true { break }
+    pause(0.3)
+  }
+  let conns = [cdp] + workers.map { CDP($0.ws) }
   for c in conns {
     c.call("Network.enable")
-    c.call("Network.emulateNetworkConditions", ["offline": true, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1])
+    c.call("Network.emulateNetworkConditions", ["offline": p.offline, "latency": p.latency, "downloadThroughput": p.down, "uploadThroughput": p.up])
   }
-  out("offline: \(page.url) and \(conns.count - 1) service worker(s)")
+  out("\(name): \(page.url) and \(conns.count - 1) service worker(s)")
   signal(SIGTERM) { _ in exit(0) }   // closing the sockets restores the network
-  while true { conns.forEach { $0.pump(5) } ; if conns.allSatisfy({ $0.closed }) { exit(0) } }
+  while true { conns.forEach { $0.pump(5) }; if conns.allSatisfy({ $0.closed }) { exit(0) } }
 case "push":
   // A push message to the page's service worker: Chrome runs its push handler (ServiceWorker.deliverPushMessage).
   let data = params.first ?? ""
@@ -246,6 +258,14 @@ case "push":
   guard let registration else { die("no service worker registered for \(page.url)") }
   cdp.call("ServiceWorker.deliverPushMessage", ["origin": origin, "registrationId": registration, "data": data])
   out("pushed to the service worker of \(origin)")
+case "clipboard":
+  // The system clipboard through the page (Android has no adb clipboard command). Focus is emulated, since the
+  // async clipboard API needs a focused document; reading may first raise Chrome's paste permission prompt.
+  cdp.call("Emulation.setFocusEmulationEnabled", ["enabled": true])
+  let js = params.first.map { "navigator.clipboard.writeText(\(jsonString([$0]))[0]).then(() => 'copied')" } ?? "navigator.clipboard.readText()"
+  let r = cdp.call("Runtime.evaluate", ["expression": js, "awaitPromise": true, "returnByValue": true, "userGesture": true], timeout: 20)
+  if let e = r["exceptionDetails"] as? [String: Any] { die("clipboard: \(describe(e["exception"] as? [String: Any]))") }
+  out(describe(r["result"] as? [String: Any]))
 case "clear":
   cdp.call("Storage.clearDataForOrigin", ["origin": origin, "storageTypes": "all"])
   cdp.call("Page.reload", ["ignoreCache": true])

@@ -28,9 +28,9 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
 | Scripted gesture | `gesture "down X Y [X2 Y2]; move X Y [X2 Y2] [sec]; hold SEC; run CMD; up"` — fingers stay down between steps; `run` executes a command mid-gesture (`shot`, `eval`) |
 | System | `edge left\|right\|top\|bottom\|topright` (back/forward, notifications, home, Control Center) · `button NAME [hold]` · `buttons` · `type TEXT` · `key CODE` |
 | Screen | `text` (visible text with centre; Android: accessibility tree, iOS: OCR) · `taptext LABEL [wait] [exact]` · `orient portrait\|landscape-left\|landscape-right\|pud` · `hinge [DEG]` (iPhone Duo / foldable AVD; later commands follow the live screen) |
-| Apps | `open URL` · `launch ID` · `kill ID` · `apps` · `openapp LABEL` (Home Screen, web apps too) · `uninstall APP` (iOS web app) |
+| Apps | `open URL` · `launch ID` · `kill ID` · `apps` · `openapp LABEL` (Home Screen, web apps too) · `install APP.app\|APK` · `uninstall ID` (iOS also a web app by title) · `clipboard [TEXT]` (get / set; Android goes through the Chrome page in front) |
 | Settings | `appearance light\|dark` · `contrast enabled\|disabled` · `textsize NAME` (iOS size names) · `locale de-DE` · `location LAT LON` · `statusbar [clean\|clear]` (09:41) |
-| Web | `pages` · `eval [-p M] JS` (top-level await; prints console output it caused) · `console [-p M] [sec]` · `reload` · `tapel [-p M] SELECTOR` · `perf [-p M] [sec]` · `net [-p M] [sec] [reload]` · `sw [list\|update\|unregister]` · `reset-site` · `offline on\|off` (Android) |
+| Web | `pages` · `eval [-p M] JS` (top-level await; prints console output it caused) · `console [-p M] [sec]` · `reload` · `tapel [-p M] SELECTOR` · `perf [-p M] [sec]` · `net [-p M] [sec] [reload]` · `sw [list\|update\|unregister]` · `reset-site` · `network offline\|slow-3g\|fast-3g\|4g\|online` (Android; covers the service worker) |
 | Push | `push-permission [APP]` · `push TITLE [BODY] [APP]` — iOS: a real notification from the installed web app; Android: the service worker's `push` handler runs with `event.data` = `{title, body}` |
 | Stats | `stats [MATCH]` (per process) · `mem MATCH` (iOS: footprint/vmmap/heap; Android: meminfo of a package) |
 | Video | `record start [FILE]` · `record stop` · `sheet VIDEO [frames]` (one labelled grid image) · `gif VIDEO [fps] [width]` |
@@ -51,7 +51,7 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
    - Android: `open URL`; `taptext "More options"`; `taptext "Add to Home screen" 3`; `taptext Install 3 exact`; `taptext "Add to home screen" 3`.
    Then `openapp NAME`; `eval "matchMedia('(display-mode: standalone)').matches"` is true.
 3. `push-permission` once; then edit → `reload` → `eval` / `tapel` / `gesture` / `console 3` / `perf 3` / `net reload` / `orient`.
-4. Offline: Android `offline on` / `net reload` / `offline off`. iOS: stop the dev server (see Limits). `reset-site` returns to a first visit.
+4. Offline and slow networks: Android `network offline` (or `slow-3g`) / `net reload` / `network online`. iOS: stop the dev server (see Limits). `reset-site` returns to a first visit.
 
 ## Layout
 
@@ -59,7 +59,7 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
 
 ## Limits
 
-- iOS: no offline switch (the inspector can't block service-worker requests; the simulator shares the Mac's network) — stop the server, or test offline on Android. `push` runs no service-worker code (iOS 27.2 exposes no service workers; no real Web Push in the simulator) — test the handler on Android.
+- iOS: no offline or throttling switch (the inspector can't block service-worker requests; the simulator shares the Mac's network) — stop the server, or test offline on Android. `push` runs no service-worker code (iOS 27.2 exposes no service workers; no real Web Push in the simulator) — test the handler on Android.
 - iOS: a refused notification permission sticks until the web app is removed (`uninstall`, add again). Native UI is read by OCR (icons without text need coordinates). iPhone apps don't rotate upside down. Duo inner-screen shots are unframed; its orientation is read from an open page, else assumed landscape-right.
-- Android: screenshots are unframed; recordings stop after 180 s; `uninstall` isn't available (remove the icon by hand); a page needs Chrome's location permission before `location` reaches it.
+- Android: screenshots are unframed; recordings stop after 180 s; plain Home Screen shortcuts (not WebAPKs) are removed by hand; `clipboard` needs a Chrome page in front; a page needs Chrome's location permission before `location` reaches it.
 - CPU/energy come from the Mac's CPU — compare runs on the same machine. iPhone Camera Control isn't simulated.

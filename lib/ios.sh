@@ -127,10 +127,13 @@ web_clip() {   # $1: title or URL part (empty: newest) -> clip folder
   die "no installed web app${1:+ matching \"$1\"} (SKILL.md: Installing a PWA)"
 }
 clip_value() { plutil -extract "$2" raw "$1/Info.plist"; }
+cmd_install() { xcrun simctl install "$MOBILE_DEVICE" "${1:?install APP.app}" && echo "installed $(plutil -extract CFBundleIdentifier raw "$1/Info.plist" 2>/dev/null || echo "$1")"; }
 cmd_uninstall() {
+  # A native app by bundle id, else an installed web app by title or URL.
+  if [[ -n "${1:-}" ]] && cmd_apps | grep -qxF "$1"; then xcrun simctl uninstall "$MOBILE_DEVICE" "$1" && echo "uninstalled $1"; return; fi
   local clip; clip=$(web_clip "${1:-}"); rm -rf "$clip"
   xcrun simctl spawn "$MOBILE_DEVICE" launchctl kickstart -k user/foreground/com.apple.SpringBoard >/dev/null 2>&1; sleep 4
-  echo "uninstalled $(basename "$clip")"
+  echo "uninstalled web app $(basename "$clip")"
 }
 
 # Settings
@@ -193,7 +196,11 @@ cmd_reset_site() {
     if (navigator.serviceWorker) { const r = await navigator.serviceWorker.getRegistrations(); await Promise.all(r.map(x => x.unregister())); done.push(r.length + ' service workers') }
     setTimeout(() => location.reload(), 50); return 'cleared ' + done.join(', ') })()"
 }
-cmd_offline() { die "offline: iOS can't block service-worker requests per simulator (it shares the Mac's network); stop the dev server, or use Android"; }
+cmd_network() { die "network: the iOS 27.2 inspector has no throttling and can't block service-worker requests, and the simulator shares the Mac's network; stop the dev server for offline, or use Android"; }
+
+cmd_clipboard() {
+  if [[ $# -gt 0 ]]; then printf '%s' "$1" | xcrun simctl pbcopy "$MOBILE_DEVICE" && echo copied; else xcrun simctl pbpaste "$MOBILE_DEVICE"; echo; fi
+}
 
 # Push to an installed web app (a real notification as that app; iOS runs no service-worker code for it).
 cmd_push_permission() {
