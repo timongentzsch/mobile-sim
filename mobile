@@ -12,7 +12,7 @@
 # Screen     text · taptext LABEL [waitSec] [exact] · orient portrait|landscape-left|landscape-right|pud · hinge [DEG]
 # Apps       open URL · launch ID · kill ID · apps · openapp LABEL · install APP.app|APK · uninstall ID|WEBAPP|chrome-shortcuts · clipboard [TEXT]
 # Settings   appearance light|dark · contrast enabled|disabled · textsize NAME · locale de-DE · location LAT LON · statusbar [clean|clear]
-# Web        pages · eval [-p M] JS · console [-p M] [sec] · reload · tapel [-p M] SELECTOR · perf [-p M] [sec]
+# Web        pages · eval [-p M] JS · console [-p M] [sec] · reload · tapel [-p M] SELECTOR · perf [-p M] [sec] · frames [-p M] start [ms]|stop
 #            net [-p M] [sec] [reload] · sw [list|update|unregister] · reset-site · network offline|slow-3g|fast-3g|4g|online|stop [DEV_PORT]
 #            push-permission [APP] · push TITLE [BODY] [APP]
 # Stats      stats [MATCH] · mem MATCH|PACKAGE
