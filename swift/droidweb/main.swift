@@ -1,11 +1,11 @@
 // droidweb: Chrome on an Android emulator/device through the Chrome DevTools Protocol (Foundation's
 // URLSessionWebSocketTask, no dependencies). The `mobile` front end forwards Chrome's devtools socket.
-//   pages · eval [-p MATCH] JS · console [-p MATCH] [sec] · reload · tapel [-p MATCH] SELECTOR · perf [-p MATCH] [sec]
+//   pages · eval [-p MATCH] JS · console [-p MATCH] [sec] · reload · perf [-p MATCH] [sec]
 //   net [-p MATCH] [sec] [reload] · network PROFILE (held until killed) · push DATA · clear · clipboard [TEXT]
 // MATCH picks a page by URL or title substring; default: the visible tab. Port: MOBILE_CDP_PORT.
 import Foundation
 
-guard let cmd = args.first else { die("usage: droidweb pages|eval|console|reload|tapel|perf|net|network|push|clear|clipboard ...") }
+guard let cmd = args.first else { die("usage: droidweb pages|eval|console|reload|perf|net|network|push|clear|clipboard ...") }
 var params = Array(args.dropFirst())
 var match: String?
 if let i = params.firstIndex(of: "-p"), i + 1 < params.count { match = params[i + 1]; params.removeSubrange(i...(i + 1)) }
@@ -138,8 +138,13 @@ case "eval":
   consoleOn = true
   // replMode: top-level await, and let/const may be declared again in a later call. It hands promises back
   // unawaited, so await a promise result explicitly, then read the value.
-  var r = cdp.call("Runtime.evaluate", ["expression": js, "replMode": true, "generatePreview": true,
-                                         "userGesture": true, "includeCommandLineAPI": true], timeout: 30)
+  let evaluate = { (js: String) in cdp.call("Runtime.evaluate", ["expression": js, "replMode": true, "generatePreview": true,
+                                                                  "userGesture": true, "includeCommandLineAPI": true], timeout: 30) }
+  var r = evaluate(js)
+  // `return` (as iOS needs it for multi-statement code): run as an async function body instead.
+  if describe((r["exceptionDetails"] as? [String: Any])?["exception"] as? [String: Any]).contains("Illegal return") {
+    r = evaluate("(async () => { \(js) })()")
+  }
   if let o = r["result"] as? [String: Any], r["exceptionDetails"] == nil, let id = o["objectId"] as? String {
     if o["subtype"] as? String == "promise" || o["className"] as? String == "Promise" {
       r = cdp.call("Runtime.awaitPromise", ["promiseObjectId": id, "returnByValue": true, "generatePreview": true], timeout: 30)
@@ -158,15 +163,6 @@ case "console":
   cdp.pump(secs == 0 ? 1e9 : secs)
 case "reload":
   cdp.call("Page.reload", ["ignoreCache": true]); out("reloaded \(page.url)")
-case "tapel":
-  guard let sel = params.first, let selJSON = String(data: try! JSONSerialization.data(withJSONObject: [sel]), encoding: .utf8) else { die("tapel SELECTOR") }
-  guard let xy = evalValue(cdp, "(() => { const e = document.querySelector(\(selJSON)[0]); if (!e) return null; e.scrollIntoView({block: 'center'}); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()") as? [Double]
-  else { die("no element matches \"\(sel)\"") }
-  let point: [[String: Any]] = [["x": xy[0], "y": xy[1], "radiusX": 4, "radiusY": 4, "force": 1, "id": 1]]
-  cdp.call("Input.dispatchTouchEvent", ["type": "touchStart", "touchPoints": point])
-  usleep(80_000)
-  cdp.call("Input.dispatchTouchEvent", ["type": "touchEnd", "touchPoints": []])
-  out(String(format: "tap %.0f %.0f (page px)", xy[0], xy[1]))
 case "perf":
   // Chrome's own counters over the window (Performance domain), frame pacing measured in the page, page timing.
   let secs = Double(params.first ?? "3") ?? 3
@@ -220,11 +216,10 @@ case "net":
   printRequests(order, reqs, pageURL: page.url, seconds: secs)
 case "network":
   // Network conditions for the page and every service worker of its origin, held while this process lives
-  // (DevTools drops emulation when its client disconnects). Presets follow Chrome DevTools' throttling menu.
-  let presets: [String: (offline: Bool, latency: Double, down: Double, up: Double)] = [
-    "offline": (true, 0, -1, -1), "slow-3g": (false, 2000, 50_000, 50_000),
-    "fast-3g": (false, 563, 180_000, 84_375), "4g": (false, 170, 1_125_000, 375_000)]
-  guard let name = params.first, let p = presets[name] else { die("network \(presets.keys.sorted().joined(separator: "|"))") }
+  // (DevTools drops emulation when its client disconnects). Arguments: offline | LATENCY_MS DOWN UP (bytes/s).
+  let n = params.compactMap(Double.init)
+  guard params == ["offline"] || n.count == 3 else { die("network offline|LATENCY_MS DOWN UP") }
+  let p = n.count == 3 ? (offline: false, latency: n[0], down: n[1], up: n[2]) : (offline: true, latency: 0.0, down: -1.0, up: -1.0)
   // An idle service worker is stopped and not listed: wake it with a request, then attach (an attached
   // DevTools session keeps it running, so the conditions hold).
   _ = evalValue(cdp, "navigator.serviceWorker && navigator.serviceWorker.controller && fetch(location.href, {method: 'HEAD', cache: 'no-store'}).catch(() => 0), 1")
@@ -239,7 +234,7 @@ case "network":
     c.call("Network.enable")
     c.call("Network.emulateNetworkConditions", ["offline": p.offline, "latency": p.latency, "downloadThroughput": p.down, "uploadThroughput": p.up])
   }
-  out("\(name): \(page.url) and \(conns.count - 1) service worker(s)")
+  out("\(page.url) and \(conns.count - 1) service worker(s)")
   signal(SIGTERM) { _ in exit(0) }   // closing the sockets restores the network
   while true { conns.forEach { $0.pump(5) }; if conns.allSatisfy({ $0.closed }) { exit(0) } }
 case "push":

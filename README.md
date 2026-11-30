@@ -20,7 +20,7 @@ It was made for PWA development: touch the app like a person would, read and run
 | Keys and device | hardware buttons, typing, rotation, iPhone Duo hinge (both screens) | buttons, typing, rotation, foldable AVDs |
 | Screen | screenshots in the device frame, recordings, contact sheets and GIFs with touch indicators, text lookup by OCR | screenshots, recordings with touch dots, accessibility tree |
 | Browser debugger | Safari Web Inspector: eval, console, timelines, network log | Chrome DevTools: eval, console, frame timing, network log |
-| PWA | service workers, site reset, notifications from the installed web app | service workers, site reset, offline and throttled networks, push into the service worker |
+| PWA | service workers, site reset, offline and throttled networks (local proxy), notifications from the installed web app | service workers, site reset, offline and throttled networks, push into the service worker |
 | Settings, apps | dark mode, text size, contrast, locale, location, clean status bar, clipboard, native app install | same |
 | Stats | CPU, memory, energy per process; footprint/vmmap/heap | top, meminfo |
 
@@ -83,14 +83,15 @@ mobile            entry point: platform choice, dispatch
 lib/common.sh     constants, state, build, shared JavaScript and commands
 lib/ios.sh        iOS commands          lib/android.sh   Android commands
 swift/shared/     gesture engine, orientation, inspector output
-swift/<helper>/   simhid simweb simdev simvid droidhid droidweb
+swift/<helper>/   simhid simweb simdev media throttle droidhid droidweb
 ```
 
 ## Limits
 
-- iOS has no per-simulator offline or throttling switch and runs no service-worker code for `push` (iOS 27.2 exposes no service workers to the inspector, and the simulator can't receive real Web Push). Test those on Android, where both work.
+- iOS 27.2's inspector can't throttle, so `mobile ios network` shapes the dev server through a local proxy (`http://localhost:8900/`). Apple's Network Link Conditioner (Additional Tools for Xcode) throttles the whole Mac instead.
+- iOS `push` runs no service-worker code: iOS 27.2 lists no service workers to the inspector, and the simulator can't receive real Web Push. Test the handler on Android.
 - iOS native UI is found by OCR; Android has the accessibility tree.
-- Android screenshots are unframed and recordings stop after 180 s.
+- Android screenshots are unframed; recordings stop after 180 s before Android 14.
 - Built and tested with Xcode 27.2 (iOS 27.2 runtime) and an Android 16 emulator. Simulator internals change between Xcode releases.
 
 ## Credits

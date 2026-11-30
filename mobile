@@ -10,10 +10,10 @@
 #            gesture "down X Y [X2 Y2]; move X Y [X2 Y2] [sec]; hold SEC; run CMD; up"
 # Keys       button NAME [hold] · buttons · type TEXT · key CODE
 # Screen     text · taptext LABEL [waitSec] [exact] · orient portrait|landscape-left|landscape-right|pud · hinge [DEG]
-# Apps       open URL · launch ID · kill ID · apps · openapp LABEL · install APP.app|APK · uninstall ID|WEBAPP · clipboard [TEXT]
+# Apps       open URL · launch ID · kill ID · apps · openapp LABEL · install APP.app|APK · uninstall ID|WEBAPP|chrome-shortcuts · clipboard [TEXT]
 # Settings   appearance light|dark · contrast enabled|disabled · textsize NAME · locale de-DE · location LAT LON · statusbar [clean|clear]
 # Web        pages · eval [-p M] JS · console [-p M] [sec] · reload · tapel [-p M] SELECTOR · perf [-p M] [sec]
-#            net [-p M] [sec] [reload] · sw [list|update|unregister] · reset-site · network offline|slow-3g|fast-3g|4g|online (Android)
+#            net [-p M] [sec] [reload] · sw [list|update|unregister] · reset-site · network offline|slow-3g|fast-3g|4g|online|stop [DEV_PORT]
 #            push-permission [APP] · push TITLE [BODY] [APP]
 # Stats      stats [MATCH] · mem MATCH|PACKAGE
 # Options    MOBILE_SHOW_TOUCHES=1 (touch indicators) · MOBILE_FRAME=0 (iOS: no device frame) · MOBILE_DISPLAY=N (iOS screen)

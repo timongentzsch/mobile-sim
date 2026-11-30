@@ -5,7 +5,7 @@
 // Protocol reference: google/ios-webkit-debug-proxy (src/webinspector.c, src/rpc.c) and
 // appium/appium-remote-debugger (lib/rpc).
 //
-//   pages · eval [-p MATCH] JS · console [-p MATCH] [sec] · perf [-p MATCH] [sec] · reload · net [-p MATCH] [sec] [reload]
+//   pages · eval [-p MATCH] JS · console [-p MATCH] [sec] · perf [-p MATCH] [sec] · reload · net [-p MATCH] [sec] [reload] · clearcookies
 // MATCH picks a page by URL or title substring; default: the page on screen. Device: MOBILE_DEVICE (UDID).
 import Foundation
 
@@ -57,7 +57,7 @@ func receive(until deadline: Date) -> (String, [String: Any])? {
 
 // MARK: discovery
 let connID = UUID().uuidString, senderID = UUID().uuidString
-struct Page { let app: String; let appName: String; let id: Int; let url: String; let title: String; let active: Bool }
+struct Page { let app: String; let appName: String; let id: Int; let url: String; let title: String; let active: Bool; var worker = false }
 var apps: [String: (name: String, active: Bool)] = [:]
 var pages: [Page] = []
 
@@ -67,9 +67,11 @@ func addListing(_ arg: [String: Any]) {
   for (_, p) in arg["WIRListingKey"] as? [String: [String: Any]] ?? [:] {
     // Pages only (WIRTypeWebPage, …); iOS 27.2 lists no service workers.
     let t = p["WIRTypeKey"] as? String ?? ""
-    if t.contains("ServiceWorker") || (!t.contains("Web") && !t.contains("Page") && !t.contains("Automation")) { continue }
+    // Pages, and service workers where the runtime lists them (iOS 27.2 doesn't); nothing else.
+    let worker = t.contains("ServiceWorker")
+    if !worker && !t.contains("Web") && !t.contains("Page") && !t.contains("Automation") { continue }
     pages.append(Page(app: app, appName: apps[app]?.name ?? app, id: p["WIRPageIdentifierKey"] as? Int ?? 0,
-                      url: p["WIRURLKey"] as? String ?? "", title: p["WIRTitleKey"] as? String ?? "", active: apps[app]?.active ?? false))
+                      url: p["WIRURLKey"] as? String ?? "", title: p["WIRTitleKey"] as? String ?? "", active: apps[app]?.active ?? false, worker: worker))
   }
 }
 
@@ -104,10 +106,11 @@ pages.sort { ($0.active ? 0 : 1, $0.app, $0.id) < ($1.active ? 0 : 1, $1.app, $1
 
 if cmd == "pages" {
   if pages.isEmpty { out("(no inspectable pages — open one in Safari or a home-screen web app)") }
-  for p in pages { out("\(p.id)\t\(p.appName)\(p.active ? " *" : "")\t\(p.url)\t\(p.title)") }
+  for p in pages { out("\(p.id)\t\(p.worker ? "sw" : p.appName)\(p.active ? " *" : "")\t\(p.url)\t\(p.title)") }
   exit(0)
 }
 
+pages.removeAll { $0.worker }
 let candidates = match.map { m in pages.filter { $0.url.localizedCaseInsensitiveContains(m) || $0.title.localizedCaseInsensitiveContains(m) || String($0.id) == m } } ?? pages
 guard var page = candidates.first else { die("no page\(match.map { " matching \"\($0)\"" } ?? "") (try: pages)") }
 
@@ -153,6 +156,15 @@ func pump(until deadline: Date, _ done: () -> Bool = { false }) {
        let inner = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any] { onInner(inner) }
   }
 }
+/// Sends a command and waits for its reply (inner protocol message).
+func call(_ method: String, _ params: [String: Any] = [:], timeout: Double = 15) -> [String: Any] {
+  var reply: [String: Any]?
+  command(method, params) { reply = $0 }
+  pump(until: Date().addingTimeInterval(timeout)) { reply != nil }
+  guard let reply else { die("no answer from the page (\(method))") }
+  if let e = reply["error"] as? [String: Any] { die("\(method): \(e["message"] ?? e)") }
+  return reply["result"] as? [String: Any] ?? [:]
+}
 func attach(_ p: Page) -> Bool {
   base = ["WIRApplicationIdentifierKey": p.app, "WIRConnectionIdentifierKey": connID, "WIRPageIdentifierKey": p.id, "WIRSenderKey": senderID]
   targetID = nil
@@ -178,37 +190,33 @@ if !attached { guard attach(page) else { die("page \(page.id) did not open an in
 
 switch cmd {
 case "eval":
-  guard var js = params.first else { die("eval \"js\"") }
-  // WebKit has no top-level await: run such code as an async function body ("return" optional for one expression).
-  if js.contains("await"), !js.hasPrefix("(async") { js = js.contains("return") ? "(async () => { \(js) })()" : "(async () => (\(js)))()" }
-  var result: [String: Any]?
-  // Console output caused by the evaluation is printed before the result; history before it is skipped.
-  command("Console.enable") { _ in
-    consoleOn = true
-    command("Runtime.evaluate", ["expression": js, "objectGroup": "console", "includeCommandLineAPI": true, "generatePreview": true]) { r in
-      // WebKit ignores awaitPromise on evaluate: resolve promises explicitly, then fetch the value.
-      let obj = (r["result"] as? [String: Any])?["result"] as? [String: Any]
-      let byValue: ([String: Any]) -> Void = { r in
-        let o = (r["result"] as? [String: Any])?["result"] as? [String: Any]
-        guard (r["result"] as? [String: Any])?["wasThrown"] as? Bool != true, let id = o?["objectId"] as? String,
-              o?["subtype"] as? String != "node" else { result = r; return }
-        command("Runtime.callFunctionOn", ["objectId": id, "functionDeclaration": "function(){return this}", "returnByValue": true]) { v in
-          // Values JSON cannot hold (DOM nodes, functions) keep their description instead.
-          result = ((v["result"] as? [String: Any])?["result"] as? [String: Any])?["value"] == nil ? r : v
-        }
-      }
-      if let id = obj?["objectId"] as? String, obj?["className"] as? String == "Promise" {
-        command("Runtime.awaitPromise", ["promiseObjectId": id, "returnByValue": false, "generatePreview": true], reply: byValue)
-      } else { byValue(r) }
+  guard let source = params.first else { die("eval \"js\"") }
+  _ = call("Console.enable"); consoleOn = true   // output the code causes is printed before the result; earlier history is not
+  /// Evaluates as a user gesture; resolves a promise; returns {result, wasThrown} with the value fetched where JSON can hold it.
+  func evaluate(_ js: String) -> [String: Any] {
+    var r = call("Runtime.evaluate", ["expression": js, "objectGroup": "console", "includeCommandLineAPI": true, "generatePreview": true, "emulateUserGesture": true])
+    if r["wasThrown"] as? Bool != true, let o = r["result"] as? [String: Any], let id = o["objectId"] as? String, o["className"] as? String == "Promise" {
+      r = call("Runtime.awaitPromise", ["promiseObjectId": id, "returnByValue": false, "generatePreview": true], timeout: 30)
     }
+    if r["wasThrown"] as? Bool != true, let o = r["result"] as? [String: Any], let id = o["objectId"] as? String, o["subtype"] as? String != "node",
+       let v = call("Runtime.callFunctionOn", ["objectId": id, "functionDeclaration": "function () { return this }", "returnByValue": true])["result"] as? [String: Any],
+       v["value"] != nil { r["result"] = v }
+    return r
   }
-  pump(until: Date().addingTimeInterval(15)) { result != nil }
+  // WebKit has no top-level await: on a SyntaxError, retry as an async expression, then as an async function body.
+  var r: [String: Any] = [:]
+  for js in [source, "(async () => (\(source)))()", "(async () => { \(source) })()"] {
+    r = evaluate(js)
+    guard source.contains("await"), r["wasThrown"] as? Bool == true, describe(r["result"] as? [String: Any]).hasPrefix("SyntaxError") else { break }
+  }
   pump(until: Date().addingTimeInterval(0.3))   // late logs from timers the code started
-  guard let result else { die("no answer from the page") }
-  if let e = result["error"] as? [String: Any] { die("\(e["message"] ?? e)") }
-  let r = result["result"] as? [String: Any]
-  if (r?["wasThrown"] as? Bool) == true { die("threw: \(describe(r?["result"] as? [String: Any]))") }
-  out(describe(r?["result"] as? [String: Any]))
+  if r["wasThrown"] as? Bool == true { die("threw: \(describe(r["result"] as? [String: Any]))") }
+  out(describe(r["result"] as? [String: Any]))
+case "clearcookies":
+  // All cookies of the page, HttpOnly ones included (page JavaScript can't see those).
+  let cookies = call("Page.getCookies")["cookies"] as? [[String: Any]] ?? []
+  for c in cookies { _ = call("Page.deleteCookie", ["cookieName": c["name"] as? String ?? "", "url": page.url]) }
+  out("\(cookies.count) cookies")
 case "console":
   consoleOn = true
   command("Console.enable")
@@ -240,16 +248,12 @@ case "perf":
     if method == "Timeline.eventRecorded", let r = params["record"] as? [String: Any] { record(r) }
     previous(method, params)
   }
-  var ready = false
-  command("Page.enable") { _ in ready = true }
-  pump(until: Date().addingTimeInterval(2)) { ready }
+  _ = call("Page.enable")   // without it timeline records carry no timestamps
   command("CPUProfiler.startTracking"); command("Memory.startTracking")
   command("Timeline.setInstruments", ["instruments": ["Timeline"]]); command("Timeline.start")
   pump(until: Date().addingTimeInterval(secs))
-  var stopped = false
   command("CPUProfiler.stopTracking"); command("Memory.stopTracking")
-  command("Timeline.stop") { _ in stopped = true }
-  pump(until: Date().addingTimeInterval(2)) { stopped }
+  _ = call("Timeline.stop")
   func stat(_ xs: [Double]) -> String { xs.isEmpty ? "n/a" : String(format: "avg %.1f%%  max %.1f%%", xs.reduce(0, +) / Double(xs.count), xs.max()!) }
   out("cpu (web process)  \(stat(cpu))   main thread \(stat(mainThread))   samples \(cpu.count)")
   if !frames.isEmpty {
@@ -296,17 +300,13 @@ case "net":
     }
     previous(method, params)
   }
-  var ready = false
-  command("Page.enable"); command("Network.enable") { _ in ready = true }
-  pump(until: Date().addingTimeInterval(2)) { ready }
+  _ = call("Page.enable"); _ = call("Network.enable")
   if params.contains("reload") { command("Page.reload", ["ignoreCache": false]) }
   pump(until: Date().addingTimeInterval(secs))
   printRequests(order, reqs, pageURL: page.url, seconds: secs)
 case "reload":
-  var done = false
-  command("Page.reload", ["ignoreCache": true]) { _ in done = true }
-  pump(until: Date().addingTimeInterval(5)) { done }
-  out(done ? "reloaded \(page.url)" : "reload sent")
+  _ = call("Page.reload", ["ignoreCache": true])
+  out("reloaded \(page.url)")
 default:
   die("unknown command \(cmd)")
 }

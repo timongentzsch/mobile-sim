@@ -38,24 +38,30 @@ let panel = size(env["MOBILE_PANEL"]) ?? (mainPixels.width / scale, mainPixels.h
 let screen = Screen(panelW: panel.0, panelH: panel.1, orientation: env["MOBILE_ORIENT"] ?? "portrait")
 let chromeDir = "/Library/Developer/DeviceKit/Chrome/" + ((deviceType.value(forKey: "chromeIdentifier") as? String)?.split(separator: ".").last.map(String.init) ?? "") + ".devicechrome"
 
+// MARK: buttons — one table: this device's DeviceKit chrome buttons (name -> HID page/usage), software buttons,
+// and the short names shared with Android (volup, voldown, power, lock, side).
+var buttonTable: [String: (UInt64, UInt64)] = ["home": (0x0C, 0x40), "siri": (0x0C, 0xCF), "playpause": (0x0C, 0xCD)]
+func walkChrome(_ o: Any) {
+  if let d = o as? [String: Any] {
+    if let name = d["name"] as? String, let page = d["usagePage"] as? Int, let usage = d["usage"] as? Int { buttonTable[name] = (UInt64(page), UInt64(usage)) }
+    d.values.forEach(walkChrome)
+  } else if let a = o as? [Any] { a.forEach(walkChrome) }
+}
+if let data = try? Data(contentsOf: URL(fileURLWithPath: chromeDir + "/Contents/Resources/chrome.json")),
+   let json = try? JSONSerialization.jsonObject(with: data) { walkChrome(json) }
+for (alias, name) in [("volup", "volume-up"), ("voldown", "volume-down"), ("lock", "power"), ("side", "side-button")] {
+  if let b = buttonTable[name] { buttonTable[alias] = b }
+}
+if buttonTable["power"] == nil, let side = buttonTable["side-button"] { buttonTable["power"] = side; buttonTable["lock"] = side }
+
 // MARK: commands that need no input connection
 switch command {
 case "chrome": out(chromeDir); exit(0)
 case "scale": out(String(Int(scale))); exit(0)
 case "size": out("\(Int(screen.w)) \(Int(screen.h))"); exit(0)   // points, as currently shown
 case "buttons":
-  // This device's hardware buttons from its DeviceHub chrome (name, HID usage page, usage), plus software ones.
-  func walk(_ o: Any) {
-    if let d = o as? [String: Any] {
-      if let name = d["name"] as? String, let page = d["usagePage"] as? Int, let usage = d["usage"] as? Int {
-        out("\(name)\t0x\(String(page, radix: 16)):0x\(String(usage, radix: 16))")
-      }
-      d.values.forEach(walk)
-    } else if let a = o as? [Any] { a.forEach(walk) }
-  }
-  if let data = try? Data(contentsOf: URL(fileURLWithPath: chromeDir + "/Contents/Resources/chrome.json")),
-     let json = try? JSONSerialization.jsonObject(with: data) { walk(json) }
-  out("home\t0xc:0x40\nsiri\t0xc:0xcf\nplaypause\t0xc:0xcd"); exit(0)
+  for (name, b) in buttonTable.sorted(by: { $0.key < $1.key }) { out("\(name)\t0x\(String(b.0, radix: 16)):0x\(String(b.1, radix: 16))") }
+  exit(0)
 case "purple-orient":
   // Rotation on runtimes without device motion: a GSEvent (type 50) mach message to SpringBoard's
   // PurpleWorkspacePort (facebook/idb SimulatorPurpleHID.swift). 1 portrait, 2 upside down, 3/4 landscape.
@@ -179,14 +185,9 @@ func control(_ source: String, _ type: String, _ value: Any) {
 if !touched {
   switch command {
   case "button":
-    // HID usages from DeviceHub's chrome files plus the consumer usages for home and Siri; or PAGE:USAGE.
-    let named: [String: (UInt64, UInt64)] = [
-      "home": (0x0C, 0x40), "power": (0x0C, 0x30), "lock": (0x0C, 0x30), "side": (0x0C, 0x30),
-      "volup": (0x0C, 0xE9), "voldown": (0x0C, 0xEA), "siri": (0x0C, 0xCF), "playpause": (0x0C, 0xCD),
-      "action": (0x0B, 0x2D), "mute": (0x0B, 0x2E)]
-    guard args.count > 1 else { die("button \(named.keys.sorted().joined(separator: "|"))|PAGE:USAGE [holdSec]") }
+    guard args.count > 1 else { die("button \(buttonTable.keys.sorted().joined(separator: "|"))|PAGE:USAGE [holdSec]") }
     let raw = args[1].lowercased().split(separator: ":").map { s in s.hasPrefix("0x") ? UInt64(s.dropFirst(2), radix: 16) : UInt64(s) }
-    guard let (page, code) = named[args[1].lowercased()] ?? (raw.count == 2 && raw.allSatisfy { $0 != nil } ? (raw[0]!, raw[1]!) : nil)
+    guard let (page, code) = buttonTable[args[1].lowercased()] ?? (raw.count == 2 && raw.allSatisfy { $0 != nil } ? (raw[0]!, raw[1]!) : nil)
     else { die("unknown button \(args[1]) (try: buttons)") }
     for (state, wait) in [(UInt64(1), num(2, 0.05)), (2, 0.05)] {
       send("IndigoButtonEvent", dict { xpc_dictionary_set_uint64($0, "usagePage", page); xpc_dictionary_set_uint64($0, "usageCode", code); xpc_dictionary_set_uint64($0, "state", state) })

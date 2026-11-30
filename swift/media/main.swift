@@ -1,10 +1,10 @@
-// simvid: turn a simulator recording into something to study, with AVFoundation + ImageIO only.
-//   simvid sheet IN.mp4 OUT.png [frames=12] [start] [end]   grid of evenly spaced frames, each labelled with its time
-//   simvid gif   IN.mp4 OUT.gif [fps=12] [width=360] [start] [end]
-//   simvid mark  IN.png OUT.png WxH "x,y;x2,y2"              draw touch indicators on a screenshot (points)
-//   simvid frame IN.png OUT.png CHROME_DIR ORIENTATION      put a screenshot into its DeviceHub device frame
-//   simvid black IN.png                                     exit 0 if the image is (nearly) all black: a dark display
-//   simvid text  IN.png                                     visible text (Vision OCR): "text<TAB>cx cy w h" in pixels, top-left origin
+// media: turn a simulator recording into something to study, with AVFoundation + ImageIO only.
+//   media sheet IN.mp4 OUT.png [frames=12] [start] [end]   grid of evenly spaced frames, each labelled with its time
+//   media gif   IN.mp4 OUT.gif [fps=12] [width=360] [start] [end]
+//   media mark  IN.png OUT.png WxH "x,y;x2,y2"              draw touch indicators on a screenshot (points)
+//   media frame IN.png OUT.png CHROME_DIR ORIENTATION      put a screenshot into its DeviceHub device frame
+//   media black IN.png                                     exit 0 if the image is (nearly) all black: a dark display
+//   media text  IN.png                                     visible text (Vision OCR): "text<TAB>cx cy w h" in pixels, top-left origin
 // With MOBILE_SHOW_TOUCHES=1, sheet and gif draw where fingers were, from IN.touches (logged by simhid while
 // recording) aligned by IN.start (epoch of the first video frame).
 import AVFoundation
@@ -13,7 +13,7 @@ import ImageIO
 import Vision
 import UniformTypeIdentifiers
 
-guard args.count >= 2 else { die("usage: simvid sheet|gif|mark|frame|black|text IN ...") }
+guard args.count >= 2 else { die("usage: media sheet|gif|mark|frame|black|text IN ...") }
 let mode = args[0], input = URL(fileURLWithPath: args[1]), output = URL(fileURLWithPath: args.count > 2 ? args[2] : "/dev/null")
 
 // A mostly transparent dot per finger, readable on light and dark content.

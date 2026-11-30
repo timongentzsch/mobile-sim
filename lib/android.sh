@@ -10,13 +10,14 @@ platform_init() {
   [[ -x "$ADB" ]] || die "no adb (Android SDK platform-tools)"
   export MOBILE_DEVICE="${MOBILE_DEVICE:-$(first_device)}"
   [[ -n "$MOBILE_DEVICE" ]] || die "no Android device (mobile android boot AVD)"
-  build droidhid; build droidweb; build simvid
+  build droidhid; build droidweb; build media
   export MOBILE_CONSOLE="${MOBILE_DEVICE#emulator-}"
-  local px rot orients=(portrait landscape-left pud landscape-right)
-  px=$(ash wm size | awk -F': ' '{ s = $2 } END { print s }')   # an override line comes last and wins
-  SCALE=$(ash wm density | awk -F': ' '{ d = $2 } END { printf "%.4g", d / 160 }')
+  # One round trip: screen size (an override line comes last and wins), density, rotation, SDK level.
+  local px density rot orients=(portrait landscape-left pud landscape-right)
+  read -r px density rot SDK_LEVEL <<< "$(ash 'wm size; wm density; dumpsys window displays | grep -o "mRotation=[0-3]"; getprop ro.build.version.sdk' |
+    awk -F'[:=] *' '/size/ { s = $2 } /density/ { d = $2 } /mRotation/ && r == "" { r = $2 } /^[0-9]+$/ { v = $1 } END { print s, d, r, v }')"
+  SCALE=$(awk -v d="$density" 'BEGIN { printf "%.4g", d / 160 }')
   export MOBILE_PANEL=$(awk -v s="$px" -v k="$SCALE" 'BEGIN { split(s, a, "x"); printf "%gx%g", a[1] / k, a[2] / k }')
-  rot=$(ash dumpsys window displays | awk 'r == "" && match($0, /mRotation=[0-3]/) { r = substr($0, RSTART + 10, 1) } END { print r }')
   export MOBILE_ORIENT="${orients[${rot:-0}]}"
 }
 hid() { "$ROOT/bin/droidhid" "$@"; }
@@ -34,21 +35,23 @@ screen_text() {
   for _ in 1 2 3; do adb shell uiautomator dump /sdcard/mobile-ui.xml 2>/dev/null | grep -q "dumped to" && break; sleep 0.4; done   # fails while animating
   lines=$(ash cat /sdcard/mobile-ui.xml | tr '>' '\n' | grep -oE '(text|content-desc)="[^"]+"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' \
     | sed -E 's/^(text|content-desc)="([^"]*)".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\2 \3 \4 \5 \6/' \
+    | sed -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' \
     | awk -v k="$SCALE" '{ n = NF; printf "%s", $1; for (i = 2; i <= n - 4; i++) printf " %s", $i; printf "\t%d %d\n", ($(n-3) + $(n-1)) / 2 / k, ($(n-2) + $n) / 2 / k }')
   if [[ -n "$lines" ]]; then echo "$lines"; return; fi
   screenshot "$STATE_DIR/ocr.png"
-  "$ROOT/bin/simvid" text "$STATE_DIR/ocr.png" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
+  "$ROOT/bin/media" text "$STATE_DIR/ocr.png" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
 }
 screen_size() { awk -v s="$MOBILE_PANEL" -v o="$MOBILE_ORIENT" 'BEGIN { split(s, a, "x"); w = a[1]; h = a[2]; if (o ~ /^landscape/) { t = w; w = h; h = t } printf "%d %d\n", w, h }'; }
 
 # Device
 cmd_devices() { [[ -x "$ADB" ]] && "$ADB" devices -l | tail -n +2; echo "AVDs:"; "$SDK/emulator/emulator" -list-avds 2>/dev/null; }
 cmd_boot() {   # headless; quick boot from the default snapshot when there is one
-  local avd="${1:?boot AVD (see devices)}"
-  nohup "$SDK/emulator/emulator" -avd "$avd" -no-window -no-audio -no-boot-anim -gpu host > "$STATE_DIR/emulator-$avd.log" 2>&1 &
-  "$ADB" wait-for-device
-  for _ in $(seq 120); do [[ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break; sleep 1; done
-  echo "booted $avd ($(first_device))"
+  local avd="${1:?boot AVD (see devices)}" port=5554
+  while "$ADB" devices | grep -q "^emulator-$port"; do port=$((port + 2)); done   # next free console port
+  nohup "$SDK/emulator/emulator" -avd "$avd" -port "$port" -no-window -no-audio -no-boot-anim -gpu host > "$STATE_DIR/emulator-$avd.log" 2>&1 &
+  "$ADB" -s "emulator-$port" wait-for-device
+  for _ in $(seq 120); do [[ "$("$ADB" -s "emulator-$port" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break; sleep 1; done
+  echo "booted $avd (emulator-$port)"
 }
 cmd_size() { echo "$(screen_size) $SCALE"; }
 
@@ -66,7 +69,11 @@ cmd_key() { ash input keyevent "${1:?key KEYCODE_…}"; }
 cmd_orient() {
   local orients=(portrait landscape-left pud landscape-right) i
   for i in 0 1 2 3; do
-    [[ "${orients[$i]}" == "${1:-}" ]] && { ash settings put system accelerometer_rotation 0; ash settings put system user_rotation "$i"; sleep 1.2; echo "$1"; return; }
+    if [[ "${orients[$i]}" == "${1:-}" ]]; then
+      ash settings put system accelerometer_rotation 0; ash settings put system user_rotation "$i"
+      for _ in $(seq 20); do ash dumpsys window displays | grep "mRotation=$i" >/dev/null && break; sleep 0.2; done   # applied
+      sleep 0.5; echo "$1"; return   # let the rotation animation finish
+    fi
   done
   die "orient portrait|landscape-left|landscape-right|pud"
 }
@@ -124,25 +131,20 @@ cmd_statusbar() {   # SystemUI demo mode
 }
 
 # Web (Chrome DevTools)
-cmd_tapel() { web tapel "$@"; }
 cmd_reset_site() { web clear "$@"; }
 cmd_network() {   # held by a background DevTools session on the page and its service workers
-  local pid; pid=$(state_get network)
+  local profile pid; profile=$(network_profile "${1:-}"); pid=$(state_get network)
   [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; state_rm network
-  case "${1:-}" in
-    online) echo "online" ;;
-    offline|slow-3g|fast-3g|4g)
-      MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" network "$@" > "$STATE_DIR/network.log" 2>&1 &
-      state_set network "$!"; sleep 1.5; cat "$STATE_DIR/network.log" ;;
-    *) die "network offline|slow-3g|fast-3g|4g|online" ;;
-  esac
+  [[ "$profile" == online ]] && { echo online; return; }
+  MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" network $profile > "$STATE_DIR/network.log" 2>&1 &
+  state_set network "$!"; sleep 1.5; echo "$1: $(cat "$STATE_DIR/network.log")"
 }
 cmd_clipboard() {   # through the Chrome page in front (Android has no adb clipboard command)
   [[ $# -gt 0 ]] && { web clipboard "$1"; return; }
   web clipboard > "$STATE_DIR/clipboard" 2>&1 & local pid=$! hit
   sleep 1.5   # a first read raises Chrome's paste permission prompt: answer it
   if kill -0 "$pid" 2>/dev/null; then hit=$(screen_text | find_text Allow exact); [[ -n "$hit" ]] && hid tap $hit; fi
-  wait "$pid"; local rc=$?; cat "$STATE_DIR/clipboard"; return $rc
+  local rc=0; wait "$pid" || rc=$?; cat "$STATE_DIR/clipboard"; return $rc
 }
 cmd_push_permission() {
   # Android's permission for Chrome (13+), then the site's: Chrome ignores DevTools grants, so the page asks
@@ -159,24 +161,29 @@ cmd_push() {   # runs the service worker's push handler; event.data is {title, b
   web push "{\"title\":\"$(json_escape "${1:?push TITLE [BODY]}")\",\"body\":\"$(json_escape "${2:-}")\"}"
 }
 cmd_install() { adb install -r "${1:?install APP.apk}" | tail -1; }
-cmd_uninstall() { adb uninstall "${1:?uninstall PACKAGE (installed web apps: org.chromium.webapk.*; plain shortcuts are removed on the Home Screen)}"; }
+cmd_uninstall() {   # a package (WebAPKs are org.chromium.webapk.*); Chrome's plain web shortcuts can only be removed all at once
+  [[ "${1:-}" == chrome-shortcuts ]] && { ash cmd shortcut clear-shortcuts com.android.chrome && echo "removed Chrome's Home Screen web shortcuts"; return; }
+  adb uninstall "${1:?uninstall PACKAGE | chrome-shortcuts}"
+}
 
 # Stats and video
 cmd_stats() { ash top -b -n 1 -o PID,%CPU,RES,NAME | awk -v m="${1:-}" 'NR <= 5 || (m != "" && index(tolower($0), tolower(m)))' | head -25; }
 cmd_mem() { ash dumpsys meminfo "${1:?mem PACKAGE}" | sed -n '/App Summary/,/TOTAL SWAP/p'; }
-cmd_record() {   # screenrecord stops by itself after 180 s (Android's limit)
+cmd_record() {   # no time limit on Android 14+ (API 34); older versions stop after 180 s
   local rec; rec=$(state_get rec)
   case "${1:-}" in
     start)
       [[ -z "$rec" ]] || die "already recording"
       local file="${2:-$STATE_DIR/rec-$(date +%H%M%S).mp4}"
       [[ "${MOBILE_SHOW_TOUCHES:-}" == 1 ]] && ash settings put system show_touches 1   # Android's own touch dots
-      adb shell screenrecord --bit-rate 8000000 /sdcard/mobile-rec.mp4 >/dev/null 2>&1 &
+      local limit=(); (( ${SDK_LEVEL:-0} >= 34 )) && limit=(--time-limit 0)
+      adb shell screenrecord --bit-rate 8000000 ${limit[@]+"${limit[@]}"} /sdcard/mobile-rec.mp4 >/dev/null 2>&1 &
       state_set rec "$! $file"; sleep 0.8; echo "recording $file" ;;
     stop)
       [[ -n "$rec" ]] || die "not recording"
       local pid="${rec%% *}" file="${rec#* }"; state_rm rec
-      ash pkill -INT screenrecord || true; wait "$pid" 2>/dev/null || true; sleep 1
+      ash pkill -INT screenrecord || true
+      for _ in $(seq 50); do ash pidof screenrecord >/dev/null || break; sleep 0.2; done   # the mp4 is finalised when it exits
       adb pull /sdcard/mobile-rec.mp4 "$file" >/dev/null 2>&1 && ash rm -f /sdcard/mobile-rec.mp4
       ash settings put system show_touches 0; echo "$file" ;;
     *) die "record start [file.mp4] | record stop" ;;

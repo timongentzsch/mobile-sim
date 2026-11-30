@@ -11,6 +11,7 @@ STATE_DIR="${TMPDIR:-/tmp}/mobile-sim"; mkdir -p "$STATE_DIR" "$ROOT/bin"   # bi
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 SHOT_SIZE=700          # default longest side of `shot`
 TEXT_SETTLE=0.3        # seconds between the two reads that must agree before tapping text
+THROTTLE_PORT=8900     # iOS `network`: the throttled origin, http://localhost:8900/
 
 die() { echo "mobile: $*" >&2; exit 1; }
 
@@ -85,6 +86,41 @@ cmd_sw() {
   [[ "$act" =~ ^(list|update|unregister)$ ]] || die "sw [-p MATCH] [list|update|unregister]"
   web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$(js_service_workers "$act")"
 }
+cmd_tapel() {
+  # A real touch at the element's centre. Browser toolbars move the page on screen, so each tap checks itself:
+  # a one-time listener reports where it landed; a miss is swallowed (nothing reaches the page), gives the
+  # page's real origin, and is retried there.
+  page_args "$@"; local sel ox oy xy ex ey tx ty hit ok hx hy
+  sel=$(json_escape "${ARGS[0]:?tapel [-p MATCH] SELECTOR}")
+  read -r ox oy <<< "$(state_get origin "0 0")"
+  for attempt in 1 2 3; do
+    xy=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "(() => { const e = document.querySelector(\"$sel\"); if (!e) return 'none';
+      if ($attempt == 1) e.scrollIntoView({block: 'center'});
+      const r = e.getBoundingClientRect(), v = visualViewport, opts = {capture: true, passive: false};
+      const types = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click'];
+      let miss = false; const block = ev => { if (miss) { ev.preventDefault(); ev.stopImmediatePropagation() } };
+      addEventListener('pointerdown', ev => { miss = !e.contains(ev.target);
+        window.__mobileHit = [miss ? 0 : 1, (ev.clientX - v.offsetLeft) * v.scale, (ev.clientY - v.offsetTop) * v.scale]; block(ev) }, {capture: true, once: true});
+      types.forEach(t => addEventListener(t, block, opts));
+      window.__mobileDone = () => types.forEach(t => removeEventListener(t, block, opts)); setTimeout(window.__mobileDone, 3000);
+      return Math.round((r.left + r.width / 2 - v.offsetLeft) * v.scale) + ' ' + Math.round((r.top + r.height / 2 - v.offsetTop) * v.scale) })()")
+    [[ "$xy" != none && -n "$xy" ]] || die "no element matches \"${ARGS[0]}\""
+    read -r ex ey <<< "$xy"; tx=$((ex + ox)); ty=$((ey + oy))
+    hid tap "$tx" "$ty"; sleep 0.15   # let the trailing click meet the listener
+    hit=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "(() => { const h = window.__mobileHit; delete window.__mobileHit; window.__mobileDone?.(); return h ? h.map(Math.round).join(' ') : 'none' })()")
+    if [[ "$hit" == none ]]; then ox=0; oy=0; continue; fi   # landed on browser chrome: retry from no offset
+    read -r ok hx hy <<< "$hit"; ox=$((tx - hx)); oy=$((ty - hy)); state_set origin "$ox $oy"
+    [[ "$ok" == 1 ]] && { echo "tap $tx $ty"; return; }
+  done
+  die "could not hit \"${ARGS[0]}\" (covered or off screen?)"
+}
+# Network profiles as Chrome DevTools' throttling menu has them: "LATENCY_MS DOWN UP" (bytes/s), or offline/online.
+network_profile() {
+  case "${1:-}" in
+    offline|online) echo "$1" ;; slow-3g) echo "2000 50000 50000" ;; fast-3g) echo "563 180000 84375" ;; 4g) echo "170 1125000 375000" ;;
+    *) die "network offline|slow-3g|fast-3g|4g|online" ;;
+  esac
+}
 cmd_text() { screen_text; }
 cmd_taptext() { tap_text "${1:?taptext LABEL [waitSec] [exact]}" "${2:-0}" "${3:-}"; }
 cmd_shot() {
@@ -92,9 +128,9 @@ cmd_shot() {
   screenshot "$out"; sips -Z "${1:-$SHOT_SIZE}" "$out" >/dev/null
   # Inside a gesture's `run` step the fingers down are known: mark them on request.
   if [[ "${MOBILE_SHOW_TOUCHES:-}" == 1 && -n "${MOBILE_TOUCHES:-}" ]]; then
-    "$ROOT/bin/simvid" mark "$out" "$out" "$MOBILE_SCREEN" "$MOBILE_TOUCHES" >/dev/null
+    "$ROOT/bin/media" mark "$out" "$out" "$MOBILE_SCREEN" "$MOBILE_TOUCHES" >/dev/null
   fi
   frame_shot "$out"; sips -Z "${1:-$SHOT_SIZE}" "$out" >/dev/null; echo "$out"
 }
-cmd_sheet() { "$ROOT/bin/simvid" sheet "${1:?sheet VIDEO [frames] [start] [end]}" "${1%.*}-sheet.png" "${@:2}"; }
-cmd_gif() { "$ROOT/bin/simvid" gif "${1:?gif VIDEO [fps] [width] [start] [end]}" "${1%.*}.gif" "${@:2}"; }
+cmd_sheet() { "$ROOT/bin/media" sheet "${1:?sheet VIDEO [frames] [start] [end]}" "${1%.*}-sheet.png" "${@:2}"; }
+cmd_gif() { "$ROOT/bin/media" gif "${1:?gif VIDEO [fps] [width] [start] [end]}" "${1%.*}.gif" "${@:2}"; }

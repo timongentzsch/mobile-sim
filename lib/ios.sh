@@ -1,11 +1,13 @@
 # iOS simulator (Xcode DeviceHub). Platform contract: see common.sh. Needs only Xcode.
 
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"   # the Xcode in use (simhid loads its CoreSimulator)
+
 booted_udid() { xcrun simctl list devices booted | awk 'match($0, /[0-9A-F-]{36}/) && !u { u = substr($0, RSTART, RLENGTH) } END { print u }'; }
 
 platform_init() {
   export MOBILE_DEVICE="${MOBILE_DEVICE:-$(booted_udid)}"
   [[ -n "$MOBILE_DEVICE" ]] || die "no booted iOS simulator (mobile ios boot \"iPhone 18 Pro Max\")"
-  build simhid; build simweb; build simvid; build_simdev
+  build simhid; build simweb; build media; build_simdev
   # iPhone Duo: on the inner screen (after `hinge`), touches go to its digitizer (target 3) in its own
   # coordinates and screenshots/recordings default to display 3.
   local live panel; read -r live panel <<< "$(state_get screen outer)"
@@ -31,11 +33,11 @@ web() { "$ROOT/bin/simweb" "$@"; }
 dev() { xcrun simctl spawn "$MOBILE_DEVICE" "$ROOT/bin/simdev" "$@"; }
 framed() { [[ "${MOBILE_FRAME:-1}" == 1 && "$DISPLAY_ID" == 1 ]]; }   # frame artwork exists for the main display
 screenshot() { xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" $(framed && echo --mask=alpha) "$1" >/dev/null 2>&1; }
-frame_shot() { framed && "$ROOT/bin/simvid" frame "$1" "$1" "$(hid chrome)" "$MOBILE_ORIENT" >/dev/null || true; }
+frame_shot() { framed && "$ROOT/bin/media" frame "$1" "$1" "$(hid chrome)" "$MOBILE_ORIENT" >/dev/null || true; }
 screen_text() {   # Vision OCR: iOS has no element tree for other apps
   local f="$STATE_DIR/ocr.png" k; k=$(hid scale)
   xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" "$f" >/dev/null 2>&1
-  "$ROOT/bin/simvid" text "$f" | awk -F'\t' -v k="$k" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
+  "$ROOT/bin/media" text "$f" | awk -F'\t' -v k="$k" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
 }
 
 # Device
@@ -69,10 +71,13 @@ cmd_orient() {
     for c in "${codes[@]}"; do [[ "${c%%:*}" == "$o" ]] && hid purple-orient "${c#*:}"; done
   fi
   [[ "$o" == face* ]] && { echo "$o"; return; }
-  # Check it turned (screenshot shape), then wait for the rotation animation to finish.
-  sleep 1; screenshot "$STATE_DIR/orient.png"; read -r w h <<< "$(img_size "$STATE_DIR/orient.png")"
-  [[ "$o" == landscape-* ]] && wide=1 || wide=0
-  (( (w > h) == wide )) || die "the screen did not rotate to $o"
+  # Wait until it turned (screenshot shape), then for the rotation animation to finish.
+  local w h turned=0; [[ "$o" == landscape-* ]] && wide=1 || wide=0
+  for _ in 1 2 3 4 5 6; do
+    sleep 0.5; screenshot "$STATE_DIR/orient.png"; read -r w h <<< "$(img_size "$STATE_DIR/orient.png")"
+    (( (w > h) == wide )) && { turned=1; break; }
+  done
+  (( turned )) || die "the screen did not rotate to $o"
   state_set "orient.$SCREEN" "$o"; sleep 1.2; echo "$o"
 }
 
@@ -85,7 +90,7 @@ cmd_hinge() {
   hid hinge "$1" 0.3 "$from"; sleep 1
   local f="$STATE_DIR/hinge.png" w h o
   xcrun simctl io "$MOBILE_DEVICE" screenshot --display=1 "$f" >/dev/null 2>&1
-  if "$ROOT/bin/simvid" black "$f"; then   # the outer screen goes dark when the inner one takes over
+  if "$ROOT/bin/media" black "$f"; then   # the outer screen goes dark when the inner one takes over
     xcrun simctl io "$MOBILE_DEVICE" screenshot --display=3 "$f" >/dev/null 2>&1; read -r w h <<< "$(img_size "$f")"
     state_set screen "inner $(( (w < h ? w : h) / 3 ))x$(( (w < h ? h : w) / 3 ))"   # native panel in points (portrait)
     # Its UI orientation: an open page knows it; else the screenshot's shape (iOS 27.2 unfolds to landscape-secondary).
@@ -101,7 +106,10 @@ cmd_hinge() {
 }
 
 # Apps
-cmd_open() { xcrun simctl openurl "$MOBILE_DEVICE" "${1:?open URL}" && echo "opened $1"; }
+cmd_open() {   # retried: right after SpringBoard restarts, opening times out
+  for _ in 1 2 3 4; do xcrun simctl openurl "$MOBILE_DEVICE" "${1:?open URL}" 2>/dev/null && { echo "opened $1"; return; }; sleep 3; done
+  die "could not open $1"
+}
 cmd_launch() { xcrun simctl launch "$MOBILE_DEVICE" "${1:?launch BUNDLE}" >/dev/null && echo "launched $1"; }
 cmd_kill() { xcrun simctl terminate "$MOBILE_DEVICE" "${1:?kill BUNDLE}"; }
 cmd_apps() { xcrun simctl listapps "$MOBILE_DEVICE" | grep -oE '^ {4}"?[A-Za-z0-9.-]+"? = ' | tr -d ' "='; }
@@ -158,33 +166,6 @@ cmd_statusbar() {
 }
 
 # Web
-cmd_tapel() {
-  # Safari's toolbars move the page on screen, so each tap checks itself: a one-time listener reports where
-  # the touch landed; a miss is swallowed (nothing reaches the page), gives the page's real origin, retries.
-  page_args "$@"; local sel ox oy xy ex ey tx ty hit ok hx hy
-  sel=$(json_escape "${ARGS[0]:?tapel [-p MATCH] SELECTOR}")
-  read -r ox oy <<< "$(state_get origin "0 0")"
-  for attempt in 1 2 3; do
-    xy=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "(() => { const e = document.querySelector(\"$sel\"); if (!e) return 'none';
-      if ($attempt == 1) e.scrollIntoView({block: 'center'});
-      const r = e.getBoundingClientRect(), v = visualViewport, opts = {capture: true, passive: false};
-      const types = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click'];
-      let miss = false; const block = ev => { if (miss) { ev.preventDefault(); ev.stopImmediatePropagation() } };
-      addEventListener('pointerdown', ev => { miss = !e.contains(ev.target);
-        window.__mobileHit = [miss ? 0 : 1, (ev.clientX - v.offsetLeft) * v.scale, (ev.clientY - v.offsetTop) * v.scale]; block(ev) }, {capture: true, once: true});
-      types.forEach(t => addEventListener(t, block, opts));
-      window.__mobileDone = () => types.forEach(t => removeEventListener(t, block, opts)); setTimeout(window.__mobileDone, 3000);
-      return Math.round((r.left + r.width / 2 - v.offsetLeft) * v.scale) + ' ' + Math.round((r.top + r.height / 2 - v.offsetTop) * v.scale) })()")
-    [[ "$xy" != none && -n "$xy" ]] || die "no element matches \"${ARGS[0]}\""
-    read -r ex ey <<< "$xy"; tx=$((ex + ox)); ty=$((ey + oy))
-    hid tap "$tx" "$ty"; sleep 0.15   # let the trailing click meet the listener
-    hit=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "(() => { const h = window.__mobileHit; delete window.__mobileHit; window.__mobileDone?.(); return h ? h.map(Math.round).join(' ') : 'none' })()")
-    if [[ "$hit" == none ]]; then ox=0; oy=0; continue; fi   # landed on browser chrome: retry from no offset
-    read -r ok hx hy <<< "$hit"; ox=$((tx - hx)); oy=$((ty - hy)); state_set origin "$ox $oy"
-    [[ "$ok" == 1 ]] && { echo "tap $tx $ty"; return; }
-  done
-  die "could not hit \"${ARGS[0]}\" (covered or off screen?)"
-}
 cmd_reset_site() {
   # Everything a PWA keeps for this origin, then a reload, so the next load is a first visit.
   page_args "$@"
@@ -192,11 +173,23 @@ cmd_reset_site() {
     if (self.caches) { const k = await caches.keys(); await Promise.all(k.map(n => caches.delete(n))); done.push(k.length + ' caches') }
     if (indexedDB.databases) { const d = await indexedDB.databases(); d.forEach(x => indexedDB.deleteDatabase(x.name)); done.push(d.length + ' databases') }
     done.push(localStorage.length + sessionStorage.length + ' storage keys'); localStorage.clear(); sessionStorage.clear();
-    const c = document.cookie.split(';').filter(Boolean); c.forEach(x => document.cookie = x.split('=')[0].trim() + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'); done.push(c.length + ' cookies');
     if (navigator.serviceWorker) { const r = await navigator.serviceWorker.getRegistrations(); await Promise.all(r.map(x => x.unregister())); done.push(r.length + ' service workers') }
-    setTimeout(() => location.reload(), 50); return 'cleared ' + done.join(', ') })()"
+    setTimeout(() => location.reload(), 2000); return 'cleared ' + done.join(', ') + ', cookies' })()"
+  web clearcookies ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} >/dev/null   # HttpOnly cookies too (page JavaScript can't reach those)
 }
-cmd_network() { die "network: the iOS 27.2 inspector has no throttling and can't block service-worker requests, and the simulator shares the Mac's network; stop the dev server for offline, or use Android"; }
+cmd_network() {   # iOS 27.2's inspector can't throttle, so a local proxy shapes the dev server: the page is opened through it
+  local pid; pid=$(state_get throttle)
+  [[ "${1:-}" == stop ]] && { [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; state_rm throttle; echo stopped; return; }
+  local profile; profile=$(network_profile "${1:-}")
+  if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then   # one proxy, so the origin stays the same across profiles
+    [[ -n "${2:-}" ]] || die "network PROFILE DEV_PORT: the first call puts the dev server on DEV_PORT behind http://localhost:$THROTTLE_PORT/"
+    build throttle
+    nohup "$ROOT/bin/throttle" "$THROTTLE_PORT" "$2" "$STATE_DIR/throttle.mode" > "$STATE_DIR/throttle.log" 2>&1 &
+    pid=$!; sleep 0.3; kill -0 "$pid" 2>/dev/null || die "$(cat "$STATE_DIR/throttle.log")"; state_set throttle "$pid"
+  fi
+  echo "$profile" > "$STATE_DIR/throttle.mode"
+  echo "$1: http://localhost:$THROTTLE_PORT/ (page and service worker; the whole Mac: Network Link Conditioner)"
+}
 
 cmd_clipboard() {
   if [[ $# -gt 0 ]]; then printf '%s' "$1" | xcrun simctl pbcopy "$MOBILE_DEVICE" && echo copied; else xcrun simctl pbpaste "$MOBILE_DEVICE"; echo; fi
@@ -206,14 +199,11 @@ cmd_clipboard() {
 cmd_push_permission() {
   local clip title state; clip=$(web_clip "${1:-}"); title=$(clip_value "$clip" Title)
   cmd_openapp "$title" >/dev/null
-  # Wait for the app's own (standalone) page, then ask like a user would: a tap that requests, then Allow.
+  # Wait for the app's own (standalone) page, then ask as a user gesture and answer the prompt.
   for _ in $(seq 10); do web eval "$JS_STANDALONE && document.readyState == 'complete'" 2>/dev/null | grep -q true && break; sleep 2; done
   # iOS reports "denied" for a web app that never asked, so ask unless granted.
-  if web eval "(() => { if (Notification.permission == 'granted') return 'granted';
-      const b = document.createElement('button'); b.id = '__mobileperm'; b.textContent = 'Allow notifications';
-      b.style.cssText = 'position:fixed;inset:40% 10% auto;z-index:2147483647;font-size:24px;padding:24px';
-      b.onclick = () => { Notification.requestPermission(); b.remove() }; document.body.append(b); return 'asking' })()" | grep -q asking; then
-    cmd_tapel "#__mobileperm" >/dev/null 2>&1 || true   # the button removes itself, so tapel can't confirm the hit
+  if [[ "$(web eval "Notification.permission")" != granted ]]; then
+    web eval "Notification.requestPermission(); 'asked'" >/dev/null
     tap_text Allow 8 exact >/dev/null; sleep 1
   fi
   state=$(web eval "Notification.permission"); echo "$title notifications: $state"
