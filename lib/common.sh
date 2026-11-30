@@ -7,7 +7,7 @@
 #   screen_text          visible text: "label<TAB>x y" in points
 # and its own cmd_* functions. Coordinates are points everywhere (iOS points, Android dp = CSS px).
 
-STATE_DIR="${TMPDIR:-/tmp}/mobile-sim"; mkdir -p "$STATE_DIR"
+STATE_DIR="${TMPDIR:-/tmp}/mobile-sim"; mkdir -p "$STATE_DIR" "$ROOT/bin"   # bin/ is not in git: helpers are built on first use
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 SHOT_SIZE=700          # default longest side of `shot`
 TEXT_SETTLE=0.3        # seconds between the two reads that must agree before tapping text
