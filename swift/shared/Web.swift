@@ -1,0 +1,39 @@
+// Shared by the Safari (simweb) and Chrome (droidweb) inspector clients.
+import Foundation
+
+/// A remote object (Runtime.RemoteObject, same shape in WebKit and Chrome) as text.
+func describe(_ v: [String: Any]?) -> String {
+  guard let v else { return "undefined" }
+  if let val = v["value"] {
+    if let s = val as? String { return s }
+    return String(decoding: (try? JSONSerialization.data(withJSONObject: val, options: [.fragmentsAllowed, .sortedKeys])) ?? Data(), as: UTF8.self)
+  }
+  if v["subtype"] as? String == "node" { return v["description"] as? String ?? "node" }
+  // Console arguments carry a shallow preview of objects and arrays.
+  if let pre = v["preview"] as? [String: Any], let props = pre["properties"] as? [[String: Any]] {
+    let array = (pre["subtype"] as? String) == "array"
+    let items = props.map { p in (array ? "" : "\(p["name"] ?? ""): ") + "\(p["value"] ?? p["type"] ?? "")" }
+    let more = (pre["overflow"] as? Bool) == true ? ", …" : ""
+    return array ? "[\(items.joined(separator: ", "))\(more)]" : "{\(items.joined(separator: ", "))\(more)}"
+  }
+  return v["description"] as? String ?? (v["type"] as? String ?? "?")
+}
+
+/// One network request, filled from the protocol's Network events.
+struct NetRequest { var url = "", type = "", status = 0, source = "", bytes = 0, start = 0.0, end = 0.0, error = "" }
+
+/// The request log: status, source (network / cache / service-worker), type, size, time, path.
+func printRequests(_ order: [String], _ requests: [String: NetRequest], pageURL: String, seconds: Double) {
+  if order.isEmpty { out("no requests in \(seconds)s (try: net reload)") }
+  let host = URL(string: pageURL)?.host
+  for id in order {
+    guard let r = requests[id], !r.url.isEmpty else { continue }
+    let pending = r.error.isEmpty && r.status == 0
+    let status = pending ? "..." : r.error.isEmpty ? String(r.status) : "ERR"
+    let source = pending ? "pending" : r.error.isEmpty ? (r.source.isEmpty ? "?" : r.source) : r.error
+    let ms = r.end > r.start ? String(format: "%5.0fms", (r.end - r.start) * 1000) : "      -"
+    let path = r.url.hasPrefix("data:") ? "data:…" : (URL(string: r.url).map {
+      ($0.host == host ? "" : ($0.host ?? "")) + $0.path + ($0.query.map { "?" + $0 } ?? "") } ?? r.url)
+    out("\(pad(status, 4)) \(pad(source, 15)) \(pad(r.type, 11))" + String(format: "%7.1fKB %@  ", Double(r.bytes) / 1024, ms) + path)
+  }
+}

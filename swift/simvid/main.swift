@@ -1,0 +1,233 @@
+// simvid: turn a simulator recording into something to study, with AVFoundation + ImageIO only.
+//   simvid sheet IN.mp4 OUT.png [frames=12] [start] [end]   grid of evenly spaced frames, each labelled with its time
+//   simvid gif   IN.mp4 OUT.gif [fps=12] [width=360] [start] [end]
+//   simvid mark  IN.png OUT.png WxH "x,y;x2,y2"              draw touch indicators on a screenshot (points)
+//   simvid frame IN.png OUT.png CHROME_DIR ORIENTATION      put a screenshot into its DeviceHub device frame
+//   simvid black IN.png                                     exit 0 if the image is (nearly) all black: a dark display
+//   simvid text  IN.png                                     visible text (Vision OCR): "text<TAB>cx cy w h" in pixels, top-left origin
+// With MOBILE_SHOW_TOUCHES=1, sheet and gif draw where fingers were, from IN.touches (logged by simhid while
+// recording) aligned by IN.start (epoch of the first video frame).
+import AVFoundation
+import AppKit
+import ImageIO
+import Vision
+import UniformTypeIdentifiers
+
+guard args.count >= 2 else { die("usage: simvid sheet|gif|mark|frame|black|text IN ...") }
+let mode = args[0], input = URL(fileURLWithPath: args[1]), output = URL(fileURLWithPath: args.count > 2 ? args[2] : "/dev/null")
+
+// A mostly transparent dot per finger, readable on light and dark content.
+func drawTouches(_ ctx: CGContext, _ points: [CGPoint], frame: CGRect, screen: CGSize, releasing: Bool = false) {
+  let k = frame.width / screen.width, r = max(6, 20 * k)
+  for p in points {
+    let c = CGPoint(x: frame.minX + p.x * k, y: frame.maxY - p.y * k)  // CG origin is bottom-left
+    let dot = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
+    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: releasing ? 0.15 : 0.35)); ctx.fillEllipse(in: dot)
+    ctx.setStrokeColor(CGColor(gray: 0, alpha: releasing ? 0.25 : 0.55)); ctx.setLineWidth(max(1, 2 * k)); ctx.strokeEllipse(in: dot)
+  }
+}
+func parsePoints(_ s: String) -> [CGPoint] {
+  s.split(separator: ";").compactMap { pair in
+    let v = pair.split(separator: ",").compactMap { Double($0) }; return v.count == 2 ? CGPoint(x: v[0], y: v[1]) : nil }
+}
+func rgbContext(_ w: Int, _ h: Int) -> CGContext {
+  CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+}
+func write(_ img: CGImage, _ type: UTType) {
+  let dest = CGImageDestinationCreateWithURL(output as CFURL, type.identifier as CFString, 1, nil)!
+  CGImageDestinationAddImage(dest, img, nil)
+  guard CGImageDestinationFinalize(dest) else { die("could not write \(output.path)") }
+}
+
+if mode == "text" {
+  guard let src = CGImageSourceCreateWithURL(input as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { die("cannot read \(input.path)") }
+  let request = VNRecognizeTextRequest()
+  request.recognitionLevel = .accurate
+  request.usesLanguageCorrection = false
+  try? VNImageRequestHandler(cgImage: img).perform([request])
+  let W = Double(img.width), H = Double(img.height)
+  for o in request.results ?? [] {
+    guard let t = o.topCandidates(1).first else { continue }
+    let b = o.boundingBox   // normalised, bottom-left origin
+    print(String(format: "%@\t%.0f %.0f %.0f %.0f", t.string, b.midX * W, (1 - b.midY) * H, b.width * W, b.height * H))
+  }
+  exit(0)
+}
+if mode == "black" {
+  guard let src = CGImageSourceCreateWithURL(input as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { exit(2) }
+  let ctx = CGContext(data: nil, width: 48, height: 48, bitsPerComponent: 8, bytesPerRow: 48, space: CGColorSpaceCreateDeviceGray(),
+                      bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+  ctx.draw(img, in: CGRect(x: 0, y: 0, width: 48, height: 48))
+  let px = UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt8.self), count: 48 * 48)
+  exit(px.contains { $0 > 8 } ? 1 : 0)
+}
+if mode == "mark" {
+  guard args.count >= 5, let src = CGImageSourceCreateWithURL(input as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil)
+  else { die("mark IN.png OUT.png WxH \"x,y;...\"") }
+  let wh = args[3].split(separator: "x").compactMap { Double($0) }
+  let ctx = rgbContext(img.width, img.height), frame = CGRect(x: 0, y: 0, width: img.width, height: img.height)
+  ctx.draw(img, in: frame)
+  drawTouches(ctx, parsePoints(args[4]), frame: frame, screen: CGSize(width: wh[0], height: wh[1]))
+  write(ctx.makeImage()!, .png); print(output.path); exit(0)
+}
+
+if mode == "frame" {
+  // DeviceHub chrome: a nine-slice bezel (corner PDFs, 1-pt edge PDFs stretched) around the screen, plus
+  // button PDFs anchored to the sides (chrome.json "images" and "inputs"). Composed in portrait, in points
+  // scaled to the screenshot's pixels, then turned to match the screenshot's orientation.
+  guard args.count >= 5, let src = CGImageSourceCreateWithURL(input as CFURL, nil), var shot = CGImageSourceCreateImageAtIndex(src, 0, nil)
+  else { die("frame IN.png OUT.png CHROME_DIR ORIENTATION") }
+  let dir = URL(fileURLWithPath: args[3]).appendingPathComponent("Contents/Resources")
+  guard let data = try? Data(contentsOf: dir.appendingPathComponent("chrome.json")),
+        let chrome = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let images = chrome["images"] as? [String: Any]
+  else { die("no chrome at \(dir.path)") }
+  func pdf(_ name: String) -> CGPDFPage? { CGPDFDocument(dir.appendingPathComponent(name + ".pdf") as CFURL)?.page(at: 1) }
+  func size(_ p: CGPDFPage) -> CGSize { p.getBoxRect(.mediaBox).size }
+  func draw(_ ctx: CGContext, _ name: String, _ r: CGRect) {
+    guard let p = pdf(name) else { return }
+    let box = p.getBoxRect(.mediaBox)
+    ctx.saveGState(); ctx.translateBy(x: r.minX, y: r.minY); ctx.scaleBy(x: r.width / box.width, y: r.height / box.height)
+    ctx.translateBy(x: -box.minX, y: -box.minY); ctx.drawPDFPage(p); ctx.restoreGState()
+  }
+  // Turn the screenshot back to portrait (the chrome's own orientation).
+  let orient = args[4]
+  func rotated(_ img: CGImage, quarterTurns q: Int) -> CGImage {   // q > 0: clockwise
+    let turns = ((q % 4) + 4) % 4; if turns == 0 { return img }
+    let (w, h) = turns % 2 == 1 ? (img.height, img.width) : (img.width, img.height)
+    let ctx = rgbContext(w, h)
+    ctx.translateBy(x: CGFloat(w) / 2, y: CGFloat(h) / 2); ctx.rotate(by: -CGFloat(turns) * .pi / 2)
+    ctx.draw(img, in: CGRect(x: -CGFloat(img.width) / 2, y: -CGFloat(img.height) / 2, width: CGFloat(img.width), height: CGFloat(img.height)))
+    return ctx.makeImage()!
+  }
+  let toPortrait = orient == "landscape-left" ? 1 : orient == "landscape-right" ? -1 : 0   // sign checked against a framed landscape shot
+  if shot.width > shot.height { shot = rotated(shot, quarterTurns: toPortrait == 0 ? 1 : toPortrait) }
+  let sizing = images["sizing"] as? [String: Double] ?? [:], pad = images["devicePadding"] as? [String: Double] ?? [:]
+  let bl = sizing["leftWidth"] ?? 18, br = sizing["rightWidth"] ?? 18, bt = sizing["topHeight"] ?? 18, bb = sizing["bottomHeight"] ?? 18
+  let pl = pad["left"] ?? 0, pr = pad["right"] ?? 0, pt = pad["top"] ?? 0, pb = pad["bottom"] ?? 0
+  // The screen in points is the composite minus the bezel; the screenshot fills it, at any scale.
+  let cornerTL = (images["topLeft"] as? String).flatMap(pdf).map(size) ?? CGSize(width: 110, height: 110)
+  let cornerBR = (images["bottomRight"] as? String).flatMap(pdf).map(size) ?? cornerTL
+  let composite = (images["composite"] as? String).flatMap(pdf).map(size)
+  let screenPt = composite.map { CGSize(width: $0.width - bl - br, height: $0.height - bt - bb) } ?? CGSize(width: Double(shot.width) / 3, height: Double(shot.height) / 3)
+  let s = Double(shot.width) / screenPt.width                      // pixels per point
+  let W = (screenPt.width + bl + br + pl + pr) * s, H = (screenPt.height + bt + bb + pt + pb) * s
+  let ctx = rgbContext(Int(W.rounded()), Int(H.rounded()))
+  let body = CGRect(x: pl * s, y: pb * s, width: (screenPt.width + bl + br) * s, height: (screenPt.height + bt + bb) * s)
+  // Buttons behind the body ("onTop" false); y offsets are from the top of the body.
+  func buttons(onTop: Bool) {
+    for input in chrome["inputs"] as? [[String: Any]] ?? [] where (input["onTop"] as? Bool ?? false) == onTop {
+      guard let name = input["image"] as? String, let p = pdf(name), let off = (input["offsets"] as? [String: Any])?["normal"] as? [String: Double] else { continue }
+      let sz = size(p), x = off["x"] ?? 0, y = off["y"] ?? 0
+      let anchor = input["anchor"] as? String ?? "left"
+      let left: Double
+      switch anchor {
+      case "right": left = pl + screenPt.width + bl + br - abs(x)
+      case "top", "bottom": left = pl + x
+      default: left = pl + x - sz.width
+      }
+      let top = anchor == "bottom" ? pt + screenPt.height + bt + bb + y : anchor == "top" ? pt - sz.height + y : pt + y
+      draw(ctx, name, CGRect(x: left * s, y: H - (top + sz.height) * s, width: sz.width * s, height: sz.height * s))
+    }
+  }
+  buttons(onTop: false)
+  // Nine-slice bezel; frames whose slices are placeholders (a real top edge is 1 pt wide) are drawn
+  // from the whole composite, as DeviceHub does for them.
+  let sliced = ((images["top"] as? String).flatMap(pdf).map(size)?.width ?? 0) <= 2
+  if !sliced, let comp = images["composite"] as? String { draw(ctx, comp, body) }
+  let cw = cornerTL.width * s, ch = cornerTL.height * s, cw2 = cornerBR.width * s, ch2 = cornerBR.height * s
+  func img(_ key: String) -> String { images[key] as? String ?? "" }
+  if sliced {
+  draw(ctx, img("topLeft"), CGRect(x: body.minX, y: body.maxY - ch, width: cw, height: ch))
+  draw(ctx, img("topRight"), CGRect(x: body.maxX - cw2, y: body.maxY - ch, width: cw2, height: ch))
+  draw(ctx, img("bottomLeft"), CGRect(x: body.minX, y: body.minY, width: cw, height: ch2))
+  draw(ctx, img("bottomRight"), CGRect(x: body.maxX - cw2, y: body.minY, width: cw2, height: ch2))
+  draw(ctx, img("top"), CGRect(x: body.minX + cw, y: body.maxY - ch, width: body.width - cw - cw2, height: ch))
+  draw(ctx, img("bottom"), CGRect(x: body.minX + cw, y: body.minY, width: body.width - cw - cw2, height: ch2))
+  draw(ctx, img("left"), CGRect(x: body.minX, y: body.minY + ch2, width: cw, height: body.height - ch - ch2))
+  draw(ctx, img("right"), CGRect(x: body.maxX - cw2, y: body.minY + ch2, width: cw2, height: body.height - ch - ch2))
+  }
+  // The screen (its rounded corners come transparent from simctl --mask=alpha).
+  ctx.draw(shot, in: CGRect(x: body.minX + bl * s, y: body.minY + bb * s, width: Double(shot.width), height: Double(shot.height)))
+  buttons(onTop: true)
+  var framed = ctx.makeImage()!
+  if toPortrait != 0 { framed = rotated(framed, quarterTurns: -toPortrait) }
+  write(framed, .png); print(output.path); exit(0)
+}
+
+// Touch log for this recording: (epoch, phase, points, screen size in points).
+struct Touch { let t: Double; let phase: Int; let points: [CGPoint]; let screen: CGSize }
+var touches: [Touch] = [], videoStart = 0.0
+if ProcessInfo.processInfo.environment["MOBILE_SHOW_TOUCHES"] == "1" {
+  let base = input.deletingPathExtension().path
+  videoStart = Double((try? String(contentsOfFile: base + ".start", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
+  for line in ((try? String(contentsOfFile: base + ".touches", encoding: .utf8)) ?? "").split(separator: "\n") {
+    let f = line.split(separator: " ").map(String.init)
+    guard f.count >= 6, let t = Double(f[0]), let ph = Int(f[1]), let x = Double(f[2]), let y = Double(f[3]) else { continue }
+    var pts = [CGPoint(x: x, y: y)]
+    if f.count >= 7, let x2 = Double(f[4]), let y2 = Double(f[5]) { pts.append(CGPoint(x: x2, y: y2)) }
+    let wh = f.last!.split(separator: "x").compactMap { Double($0) }
+    touches.append(Touch(t: t, phase: ph, points: pts, screen: CGSize(width: wh.first ?? 1, height: wh.last ?? 1)))
+  }
+  if videoStart == 0 { touches = [] }
+  // Dots show where the finger really was at each frame's time; content that trails them is the app's
+  // input-to-pixel latency. MOBILE_TOUCH_OFFSET (seconds) shifts the dots if a setup needs re-aligning.
+  videoStart += Double(ProcessInfo.processInfo.environment["MOBILE_TOUCH_OFFSET"] ?? "") ?? 0
+}
+// Fingers down at video time t (a just-released contact stays visible, faded, for 0.12 s).
+func fingersAt(_ t: Double) -> (Touch, Bool)? {
+  guard let last = touches.last(where: { $0.t <= videoStart + t }) else { return nil }
+  if last.phase != 2 { return (last, false) }
+  return videoStart + t - last.t < 0.12 ? (last, true) : nil
+}
+func overlay(_ img: CGImage, at t: Double) -> CGImage {
+  guard let (touch, releasing) = fingersAt(t) else { return img }
+  let ctx = rgbContext(img.width, img.height), frame = CGRect(x: 0, y: 0, width: img.width, height: img.height)
+  ctx.draw(img, in: frame)
+  drawTouches(ctx, touch.points, frame: frame, screen: touch.screen, releasing: releasing)
+  return ctx.makeImage()!
+}
+
+let asset = AVURLAsset(url: input)
+let duration = CMTimeGetSeconds(asset.duration)
+guard duration > 0 else { die("\(input.path) has no video") }
+let gen = AVAssetImageGenerator(asset: asset)
+gen.appliesPreferredTrackTransform = true
+gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
+
+func frames(at times: [Double], maxWidth: Double) -> [(Double, CGImage)] {
+  gen.maximumSize = CGSize(width: maxWidth, height: maxWidth * 4)
+  return times.compactMap { t in (try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil)).map { (t, overlay($0, at: t)) } }
+}
+
+switch mode {
+case "sheet":
+  let n = max(1, Int(num(3, 12))), start = num(4, 0), end = min(num(5, duration), duration)
+  let times = (0..<n).map { start + (end - start) * Double($0) / Double(max(1, n - 1)) }
+  let shots = frames(at: times, maxWidth: 300)
+  guard let first = shots.first?.1 else { die("could not read frames") }
+  let cols = min(n, 6), rows = (shots.count + cols - 1) / cols, w = first.width, h = first.height, label = 22
+  let ctx = rgbContext(cols * w, rows * (h + label))
+  ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+  NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+  for (i, (t, img)) in shots.enumerated() {
+    let x = (i % cols) * w, y = ctx.height - (i / cols + 1) * (h + label)
+    ctx.draw(img, in: CGRect(x: x, y: y, width: w, height: h))
+    (String(format: "%d  %.2fs", i + 1, t) as NSString).draw(at: CGPoint(x: x + 6, y: y + h + 4),
+      withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.black])
+  }
+  write(ctx.makeImage()!, .png)
+case "gif":
+  let fps = max(1, num(3, 12)), width = num(4, 360), start = num(5, 0), end = min(num(6, duration), duration)
+  let times = stride(from: start, to: end, by: 1 / fps).map { $0 }
+  let shots = frames(at: times, maxWidth: width)
+  let dest = CGImageDestinationCreateWithURL(output as CFURL, UTType.gif.identifier as CFString, shots.count, nil)!
+  CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+  for (_, img) in shots {
+    CGImageDestinationAddImage(dest, img, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1 / fps]] as CFDictionary)
+  }
+  guard CGImageDestinationFinalize(dest) else { die("could not write \(output.path)") }
+default:
+  die("sheet|gif")
+}
+print(output.path)

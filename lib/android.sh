@@ -1,0 +1,176 @@
+# Android emulator or device. Platform contract: see common.sh. Needs the Android SDK (adb, emulator) and Xcode's swiftc.
+# Points are dp (= CSS px in Chrome): screenshot pixels / scale (density / 160).
+
+ADB="$SDK/platform-tools/adb"; [[ -x "$ADB" ]] || ADB=$(command -v adb || true)
+adb() { "$ADB" -s "$MOBILE_DEVICE" "$@"; }
+ash() { adb shell "$@" | tr -d '\r'; }   # device shell, without the CRs adb adds
+first_device() { "$ADB" devices 2>/dev/null | awk 'NR > 1 && $2 == "device" && !d { d = $1 } END { print d }'; }
+
+platform_init() {
+  [[ -x "$ADB" ]] || die "no adb (Android SDK platform-tools)"
+  export MOBILE_DEVICE="${MOBILE_DEVICE:-$(first_device)}"
+  [[ -n "$MOBILE_DEVICE" ]] || die "no Android device (mobile android boot AVD)"
+  build droidhid; build droidweb; build simvid
+  export MOBILE_CONSOLE="${MOBILE_DEVICE#emulator-}"
+  local px rot orients=(portrait landscape-left pud landscape-right)
+  px=$(ash wm size | awk -F': ' '{ s = $2 } END { print s }')   # an override line comes last and wins
+  SCALE=$(ash wm density | awk -F': ' '{ d = $2 } END { printf "%.4g", d / 160 }')
+  export MOBILE_PANEL=$(awk -v s="$px" -v k="$SCALE" 'BEGIN { split(s, a, "x"); printf "%gx%g", a[1] / k, a[2] / k }')
+  rot=$(ash dumpsys window displays | awk 'r == "" && match($0, /mRotation=[0-3]/) { r = substr($0, RSTART + 10, 1) } END { print r }')
+  export MOBILE_ORIENT="${orients[${rot:-0}]}"
+}
+hid() { "$ROOT/bin/droidhid" "$@"; }
+# Chrome's devtools socket, forwarded once per device to a local port.
+cdp_port() {
+  local port; port=$("$ADB" forward --list | awk -v s="$MOBILE_DEVICE" '$1 == s && $3 == "localabstract:chrome_devtools_remote" { p = $2 } END { sub("tcp:", "", p); print p }')
+  [[ -n "$port" ]] && echo "$port" || adb forward tcp:0 localabstract:chrome_devtools_remote
+}
+web() { MOBILE_CDP_PORT="$(cdp_port)" "$ROOT/bin/droidweb" "$@"; }
+screenshot() { adb exec-out screencap -p > "$1"; }
+frame_shot() { :; }   # no frame artwork for emulator skins
+screen_text() {
+  # The accessibility tree (final layout positions); OCR when it has nothing (e.g. drawn text).
+  local lines
+  for _ in 1 2 3; do adb shell uiautomator dump /sdcard/mobile-ui.xml 2>/dev/null | grep -q "dumped to" && break; sleep 0.4; done   # fails while animating
+  lines=$(ash cat /sdcard/mobile-ui.xml | tr '>' '\n' | grep -oE '(text|content-desc)="[^"]+"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' \
+    | sed -E 's/^(text|content-desc)="([^"]*)".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\2 \3 \4 \5 \6/' \
+    | awk -v k="$SCALE" '{ n = NF; printf "%s", $1; for (i = 2; i <= n - 4; i++) printf " %s", $i; printf "\t%d %d\n", ($(n-3) + $(n-1)) / 2 / k, ($(n-2) + $n) / 2 / k }')
+  if [[ -n "$lines" ]]; then echo "$lines"; return; fi
+  screenshot "$STATE_DIR/ocr.png"
+  "$ROOT/bin/simvid" text "$STATE_DIR/ocr.png" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
+}
+screen_size() { awk -v s="$MOBILE_PANEL" -v o="$MOBILE_ORIENT" 'BEGIN { split(s, a, "x"); w = a[1]; h = a[2]; if (o ~ /^landscape/) { t = w; w = h; h = t } printf "%d %d\n", w, h }'; }
+
+# Device
+cmd_devices() { [[ -x "$ADB" ]] && "$ADB" devices -l | tail -n +2; echo "AVDs:"; "$SDK/emulator/emulator" -list-avds 2>/dev/null; }
+cmd_boot() {   # headless; quick boot from the default snapshot when there is one
+  local avd="${1:?boot AVD (see devices)}"
+  nohup "$SDK/emulator/emulator" -avd "$avd" -no-window -no-audio -no-boot-anim -gpu host > "$STATE_DIR/emulator-$avd.log" 2>&1 &
+  "$ADB" wait-for-device
+  for _ in $(seq 120); do [[ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break; sleep 1; done
+  echo "booted $avd ($(first_device))"
+}
+cmd_size() { echo "$(screen_size) $SCALE"; }
+
+# Input
+ANDROID_KEYS="home:HOME back:BACK recents:APP_SWITCH power:POWER lock:POWER volup:VOLUME_UP voldown:VOLUME_DOWN camera:CAMERA menu:MENU"
+cmd_buttons() { tr ' ' '\n' <<< "$ANDROID_KEYS" | cut -d: -f1; }
+cmd_button() {
+  local b="${1:?button NAME [holdSec]}" k=""
+  for m in $ANDROID_KEYS; do [[ "${m%%:*}" == "$b" ]] && k="${m#*:}"; done
+  [[ -n "$k" ]] || die "button $(cmd_buttons | tr '\n' '|')"
+  ash input keyevent ${2:+--longpress} "KEYCODE_$k"
+}
+cmd_type() { ash input text "$(printf '%s' "${1:?type TEXT}" | sed -e 's/ /%s/g' -e "s/[\"'\`\\\\&|;<>()\$*?]/\\\\&/g")"; }
+cmd_key() { ash input keyevent "${1:?key KEYCODE_…}"; }
+cmd_orient() {
+  local orients=(portrait landscape-left pud landscape-right) i
+  for i in 0 1 2 3; do
+    [[ "${orients[$i]}" == "${1:-}" ]] && { ash settings put system accelerometer_rotation 0; ash settings put system user_rotation "$i"; sleep 1.2; echo "$1"; return; }
+  done
+  die "orient portrait|landscape-left|landscape-right|pud"
+}
+cmd_hinge() {   # foldable AVDs: the console knows folded and open
+  [[ -n "${1:-}" ]] || die "hinge DEG (foldable AVDs: below 90 folds, else opens)"
+  adb emu "$( (( ${1%.*} < 90 )) && echo fold || echo unfold )" | head -1
+}
+
+# Apps
+cmd_open() {
+  # localhost on the device -> the Mac (adb reverse): same URL, still a secure context for service workers.
+  [[ "${1:?open URL}" =~ ^https?://(localhost|127\.0\.0\.1):([0-9]+) ]] && adb reverse "tcp:${BASH_REMATCH[2]}" "tcp:${BASH_REMATCH[2]}" >/dev/null
+  ash am start -a android.intent.action.VIEW -d "$1" com.android.chrome >/dev/null && echo "opened $1"
+}
+cmd_launch() { ash monkey -p "${1:?launch PACKAGE}" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 && echo "launched $1"; }
+cmd_kill() { ash am force-stop "${1:?kill PACKAGE}"; }
+cmd_apps() { ash pm list packages -3 | sed 's/^package://'; }
+cmd_openapp() {
+  # Home Screen pages (shortcuts and installed web apps live there), then the app drawer.
+  local want="${1:?openapp LABEL}" w h hit; read -r w h <<< "$(screen_size)"
+  ash input keyevent KEYCODE_HOME; sleep 0.6; ash input keyevent KEYCODE_HOME; sleep 1
+  for _ in 1 2 3 4 5; do
+    hit=$(screen_text | find_text "$want" exact); [[ -n "$hit" ]] && break
+    hid swipe $((w * 85 / 100)) $((h / 2)) $((w * 15 / 100)) $((h / 2)) 0.25; sleep 1
+  done
+  if [[ -z "$hit" ]]; then
+    ash input keyevent KEYCODE_HOME; sleep 0.8; hid swipe $((w / 2)) $((h * 85 / 100)) $((w / 2)) $((h * 25 / 100)) 0.3; sleep 1
+    hit=$(screen_text | find_text "$want" exact)
+  fi
+  [[ -n "$hit" ]] || die "no app labelled \"$want\""
+  hid tap $hit >/dev/null && echo "opened $want"
+}
+
+# Settings
+cmd_appearance() { ash cmd uimode night "$([[ ${1:-} == dark ]] && echo yes || echo no)"; }
+cmd_contrast() { ash settings put secure high_text_contrast_enabled "$([[ ${1:-} == enabled ]] && echo 1 || echo 0)"; }
+cmd_textsize() {   # iOS content-size names or a scale
+  local v; v=$(awk -v n="${1:?textsize NAME|SCALE}" 'BEGIN { split("extra-small .85 small .9 medium .95 large 1 extra-large 1.15 extra-extra-large 1.3 extra-extra-extra-large 1.5", m, " ")
+    for (i = 1; i < length(m); i += 2) if (m[i] == n) { print m[i + 1]; exit } print (n ~ /^accessibility/ ? 2 : n) }')
+  ash settings put system font_scale "$v" && echo "font scale $v"
+}
+cmd_location() { adb emu geo fix "${2:?location LAT LON}" "$1" | head -1; }   # the console takes longitude first
+cmd_locale() {   # Chrome's own language (per-app locale, no root); Chrome restarts
+  local l="${1:?locale de-DE}"; l="${l//_/-}"
+  ash cmd locale set-app-locales com.android.chrome --locales "$l"; ash am force-stop com.android.chrome; echo "Chrome locale $l (restarted)"
+}
+cmd_statusbar() {   # SystemUI demo mode
+  local demo="am broadcast -a com.android.systemui.demo -e command"
+  if [[ "${1:-clean}" == clear ]]; then ash $demo exit >/dev/null; echo "status bar live"; return; fi
+  ash settings put global sysui_demo_allowed 1
+  for a in "enter" "clock -e hhmm 0941" "battery -e level 100 -e plugged false" "network -e wifi show -e level 4 -e mobile show -e level 4" "notifications -e visible false"; do
+    ash $demo $a >/dev/null
+  done
+  echo "status bar clean (09:41)"
+}
+
+# Web (Chrome DevTools)
+cmd_tapel() { web tapel "$@"; }
+cmd_reset_site() { web clear "$@"; }
+cmd_offline() {   # held by a background DevTools session on the page and its service workers
+  local pid; pid=$(state_get offline)
+  case "${1:-}" in
+    on)
+      [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
+      MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" offline "${@:2}" > "$STATE_DIR/offline.log" 2>&1 &
+      state_set offline "$!"; sleep 1.5; cat "$STATE_DIR/offline.log" ;;
+    off) [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; state_rm offline; echo "online" ;;
+    *) [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && echo "offline" || echo "online" ;;
+  esac
+}
+cmd_push_permission() {
+  # Android's permission for Chrome (13+), then the site's: Chrome ignores DevTools grants, so the page asks
+  # (as a user gesture) and Chrome's prompt is answered. The page must be in front.
+  ash pm grant com.android.chrome android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+  local state; state=$(web eval "Notification.permission")
+  if [[ "$state" != granted ]]; then
+    web eval "Notification.requestPermission(); 'asked'" >/dev/null
+    tap_text Allow 6 exact >/dev/null; sleep 0.5; state=$(web eval "Notification.permission")
+  fi
+  echo "notifications: $state"; [[ "$state" == granted ]]
+}
+cmd_push() {   # runs the service worker's push handler; event.data is {title, body}
+  web push "{\"title\":\"$(json_escape "${1:?push TITLE [BODY]}")\",\"body\":\"$(json_escape "${2:-}")\"}"
+}
+cmd_uninstall() { die "uninstall: remove the Home Screen icon (long press > Remove), or adb uninstall the WebAPK package"; }
+
+# Stats and video
+cmd_stats() { ash top -b -n 1 -o PID,%CPU,RES,NAME | awk -v m="${1:-}" 'NR <= 5 || (m != "" && index(tolower($0), tolower(m)))' | head -25; }
+cmd_mem() { ash dumpsys meminfo "${1:?mem PACKAGE}" | sed -n '/App Summary/,/TOTAL SWAP/p'; }
+cmd_record() {   # screenrecord stops by itself after 180 s (Android's limit)
+  local rec; rec=$(state_get rec)
+  case "${1:-}" in
+    start)
+      [[ -z "$rec" ]] || die "already recording"
+      local file="${2:-$STATE_DIR/rec-$(date +%H%M%S).mp4}"
+      [[ "${MOBILE_SHOW_TOUCHES:-}" == 1 ]] && ash settings put system show_touches 1   # Android's own touch dots
+      adb shell screenrecord --bit-rate 8000000 /sdcard/mobile-rec.mp4 >/dev/null 2>&1 &
+      state_set rec "$! $file"; sleep 0.8; echo "recording $file" ;;
+    stop)
+      [[ -n "$rec" ]] || die "not recording"
+      local pid="${rec%% *}" file="${rec#* }"; state_rm rec
+      ash pkill -INT screenrecord || true; wait "$pid" 2>/dev/null || true; sleep 1
+      adb pull /sdcard/mobile-rec.mp4 "$file" >/dev/null 2>&1 && ash rm -f /sdcard/mobile-rec.mp4
+      ash settings put system show_touches 0; echo "$file" ;;
+    *) die "record start [file.mp4] | record stop" ;;
+  esac
+}
