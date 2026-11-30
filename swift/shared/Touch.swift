@@ -97,7 +97,9 @@ func runTouchCommand(_ screen: Screen, settle: () -> Void, _ send: Digitizer) ->
     gesture(num(2, 0.25)) { t in (lerp(a, b, t), nil) }
   case "gesture":
     // Steps separated by ";" or newlines (stdin when no argument); fingers stay down between steps:
-    //   down X Y [X2 Y2] | move X Y [X2 Y2] [sec] | hold sec | run SHELL-COMMAND | up
+    //   down X Y [X2 Y2] | move X Y [X2 Y2] [sec] | hold sec | run COMMAND | up
+    // `run`: a mobile command (shot, eval …) runs for this platform and device; anything else is a
+    // shell command (with `mobile` on PATH). MOBILE_RUN / MOBILE_COMMANDS come from common.sh.
     let script = args.count > 1 ? args[1] : String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
     var a: P?, b: P?
     for raw in script.split(whereSeparator: { $0 == ";" || $0 == "\n" }) {
@@ -123,8 +125,10 @@ func runTouchCommand(_ screen: Screen, settle: () -> Void, _ send: Digitizer) ->
         pause(n.first ?? 0.5)
       case "run":
         settle()   // input so far has landed before the command looks at the screen
+        let cmd = raw.drop(while: { $0 == " " }).dropFirst(3).trimmingCharacters(in: .whitespaces)
+        let mobileCommand = (env["MOBILE_COMMANDS"] ?? "").split(separator: " ").contains { $0 == cmd.split(separator: " ").first ?? "" }
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", raw.drop(while: { $0 == " " }).dropFirst(3).trimmingCharacters(in: .whitespaces)]
+        p.arguments = ["-c", mobileCommand ? "\(env["MOBILE_RUN"] ?? "mobile") \(cmd)" : cmd]
         p.environment = env.merging(["MOBILE_TOUCHES": fingers, "MOBILE_SCREEN": "\(screen.w)x\(screen.h)"]) { $1 }
         try? p.run(); p.waitUntilExit()
       case "up":
