@@ -34,9 +34,6 @@ hid() {
 }
 web() { "$ROOT/bin/simweb" "$@"; }
 dev() { xcrun simctl spawn "$MOBILE_DEVICE" "$ROOT/bin/simdev" "$@"; }
-# The angle read can stall for minutes right after a fold (seen 60–160 s): bounded, else the angle `hinge`
-# last set on this device. Empty: no hinge.
-hinge_angle() { perl -e 'alarm shift; exec @ARGV' 8 xcrun simctl spawn "$MOBILE_DEVICE" "$ROOT/bin/simdev" hinge 2>/dev/null || state_get hinge; }
 framed() { [[ "${MOBILE_FRAME:-1}" == 1 && "$DISPLAY_ID" == 1 ]]; }   # frame artwork exists for the main display
 screenshot() { xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" $(framed && echo --mask=alpha) "$1" >/dev/null 2>&1; }
 frame_shot() { framed && "$ROOT/bin/media" frame "$1" "$1" "$(hid chrome)" "$MOBILE_ORIENT" >/dev/null || true; }
@@ -71,7 +68,7 @@ cmd_orient() {
   # Runtimes with device motion (iPhone Duo: it has a hinge sensor) rotate through DeviceHub's orientation
   # control; others only through the legacy GSEvent, as idb decides. Remembered per device.
   local via; via=$(state_get rotation)
-  [[ -n "$via" ]] || { via=$([[ -n "$(hinge_angle)" ]] && echo control || echo gsevent); state_set rotation "$via"; }
+  [[ -n "$via" ]] || { via=$(dev hinge >/dev/null 2>&1 && echo control || echo gsevent); state_set rotation "$via"; }
   if [[ "$via" == control ]]; then hid orient "$o"
   elif [[ "$o" != face* ]]; then local codes=(portrait:1 pud:2 landscape-left:3 landscape-right:4) c
     for c in "${codes[@]}"; do [[ "${c%%:*}" == "$o" ]] && hid purple-orient "${c#*:}"; done
@@ -88,12 +85,12 @@ cmd_orient() {
 }
 
 cmd_hinge() {
-  local from; from=$(hinge_angle); [[ -n "$from" ]] || die "no hinge on this device"
+  local from; from=$(dev hinge) || die "no hinge on this device"
   [[ $# -gt 0 ]] || { echo "$from ($SCREEN screen live)"; return; }
   # Hand the display over through SpringBoard's display service (touch routing follows it), then sweep the
   # angle sensor so apps read the new angle.
   dev swap "$1" "${2:-1}" || die "SpringBoard refused the fold"
-  hid hinge "$1" 0.3 "$from"; state_set hinge "$1"; sleep 1
+  hid hinge "$1" 0.3 "$from"; sleep 1
   local f w h o; f=$(state_file hinge.png)
   xcrun simctl io "$MOBILE_DEVICE" screenshot --display=1 "$f" >/dev/null 2>&1
   if "$ROOT/bin/media" black "$f"; then   # the outer screen goes dark when the inner one takes over

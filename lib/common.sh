@@ -95,11 +95,7 @@ JS_FRAMES_STOP="window.__mobileFrames ? (() => { const r = __mobileFrames.stop()
 
 # Commands that are the same on both platforms.
 for c in tap doubletap swipe pinch rotate twofinger edge; do eval "cmd_$c() { hid $c \"\$@\"; }"; done
-cmd_gesture() {   # `run` steps: a mobile command for this platform and device (see Touch.swift), else shell
-  export MOBILE_RUN="'$ROOT/mobile' $platform" MOBILE_PLATFORM="$platform" PATH="$ROOT:$PATH"
-  export MOBILE_COMMANDS="$(declare -F | awk '$3 ~ /^cmd_/ { c = substr($3, 5); gsub(/_/, "-", c); printf "%s ", c }')"
-  hid gesture "$@"
-}
+cmd_gesture() { export PATH="$ROOT:$PATH"; hid gesture "$@"; }   # `run` steps can call `mobile` (this device: MOBILE_DEVICE)
 for c in pages eval console reload net; do eval "cmd_$c() { web $c \"\$@\"; }"; done
 cmd_perf() { page_args "$@"; web perf ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "${ARGS[@]}"; web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$JS_PAGE_TIMING"; }
 cmd_frames() {
@@ -128,20 +124,22 @@ cmd_tapel() {
       const r = e.getBoundingClientRect(), v = visualViewport, opts = {capture: true, passive: false};
       const types = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click'];
       let miss = false; const block = ev => { if (miss) { ev.preventDefault(); ev.stopImmediatePropagation() } };
-      addEventListener('pointerdown', ev => { miss = !e.contains(ev.target);
-        window.__mobileHit = [miss ? 0 : 1, (ev.clientX - v.offsetLeft) * v.scale, (ev.clientY - v.offsetTop) * v.scale]; block(ev) }, {capture: true, once: true});
+      // The first of these that arrives (an iOS simulator tap can reach a page as mouse events only).
+      const first = ev => { if (window.__mobileHit) return; const p = ev.touches?.[0] ?? ev; miss = !e.contains(ev.target);
+        window.__mobileHit = [miss ? 0 : 1, (p.clientX - v.offsetLeft) * v.scale, (p.clientY - v.offsetTop) * v.scale]; block(ev) };
+      ['pointerdown', 'touchstart', 'mousedown'].forEach(t => addEventListener(t, first, {capture: true}));
       types.forEach(t => addEventListener(t, block, opts));
-      window.__mobileDone = () => types.forEach(t => removeEventListener(t, block, opts)); setTimeout(window.__mobileDone, 3000);
-      return Math.round((r.left + r.width / 2 - v.offsetLeft) * v.scale) + ' ' + Math.round((r.top + r.height / 2 - v.offsetTop) * v.scale)
-        + ' ' + Math.max(0, Math.round(screen.height - innerHeight)) })()")
+      window.__mobileDone = () => { types.forEach(t => removeEventListener(t, block, opts)); ['pointerdown', 'touchstart', 'mousedown'].forEach(t => removeEventListener(t, first, {capture: true})) };
+      setTimeout(window.__mobileDone, 3000);
+      return Math.round((r.left + r.width / 2 - v.offsetLeft) * v.scale) + ' ' + Math.round((r.top + r.height / 2 - v.offsetTop) * v.scale) })()")
     [[ "$xy" != none && -n "$xy" ]] || die "no element matches \"${ARGS[0]}\""
-    read -r ex ey est <<< "$xy"; tx=$((ex + ox)); ty=$((ey + oy))
-    hid tap "$tx" "$ty"; sleep 0.15   # let the trailing click meet the listener
-    hit=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "(() => { const h = window.__mobileHit; delete window.__mobileHit; window.__mobileDone?.(); return h ? h.map(Math.round).join(' ') : 'none' })()")
-    # Landed off the page (status bar, browser chrome): retry where the page would start if it sat at the
-    # screen's bottom (an installed iOS web app: below the status bar), then at the top. A tap on the page
-    # corrects the origin exactly.
-    if [[ "$hit" == none ]]; then ox=0; (( oy == est )) && oy=0 || oy=$est; continue; fi
+    read -r ex ey <<< "$xy"; tx=$((ex + ox)); ty=$((ey + oy))
+    hid tap "$tx" "$ty"
+    # Waits for the touch to arrive (the simulator can take longer than a fixed pause: a late tap
+    # read as a miss, was retried elsewhere, and the first one then hit the element anyway).
+    hit=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "for (let i = 0; i < 50 && !window.__mobileHit; i++) await new Promise(r => setTimeout(r, 20));
+      const h = window.__mobileHit; delete window.__mobileHit; window.__mobileDone?.(); return h ? h.map(Math.round).join(' ') : 'none'")
+    if [[ "$hit" == none ]]; then ox=0; oy=0; continue; fi   # landed on browser chrome: retry from no offset
     read -r ok hx hy <<< "$hit"; ox=$((tx - hx)); oy=$((ty - hy)); state_set origin "$ox $oy"
     [[ "$ok" == 1 ]] && { echo "tap $tx $ty"; return; }
   done
