@@ -76,11 +76,40 @@ JS_PAGE_TIMING="(() => { const n = performance.getEntriesByType('navigation')[0]
     load: Math.round(n.loadEventEnd || 0), fcp: fcp ? Math.round(fcp.startTime) : null, resources: r.length,
     transferKB: Math.round(r.reduce((s, e) => s + (e.transferSize || 0), 0) / 1024), domNodes: document.getElementsByTagName('*').length}) })()"
 JS_STANDALONE="matchMedia('(display-mode: standalone)').matches"
+# `frames`: a jank timeline from requestAnimationFrame — frames longer than $1 ms with their start time, touches
+# and in-page route changes. Kept in the page until `frames stop` (a reload ends it).
+js_frames_start() {
+  echo "(() => { window.__mobileFrames?.stop(); const t0 = performance.now(), ev = [], gaps = [], long = $1;
+    let last = 0, on = true, at = location.pathname + location.search;
+    const mark = name => ev.push([performance.now() - t0, name]), touch = e => mark(e.type), types = ['touchstart', 'touchend', 'touchcancel'];
+    const f = t => { if (last) { gaps.push(t - last); if (t - last > long) ev.push([last - t0, 'frame ' + Math.round(t - last) + ' ms']) }
+      last = t; const now = location.pathname + location.search; if (now != at) { at = now; mark('route ' + now) } if (on) requestAnimationFrame(f) };
+    requestAnimationFrame(f); types.forEach(t => addEventListener(t, touch, {capture: true, passive: true}));
+    window.__mobileFrames = { stop() { on = false; types.forEach(t => removeEventListener(t, touch, {capture: true}));
+      const s = [...gaps].sort((a, b) => a - b), n = s.length;
+      return n + ' frames, ' + gaps.filter(g => g > long).length + ' over ' + long + ' ms, worst ' + Math.round(s[n - 1] || 0) + ' ms, median ' + Math.round(s[n >> 1] || 0) + ' ms'
+        + ev.sort((a, b) => a[0] - b[0]).map(([t, e]) => '\\n' + Math.round(t) + ' ms  ' + e).join('') } };
+    return 'recording frames over ' + long + ' ms (frames stop prints them)' })()"
+}
+JS_FRAMES_STOP="window.__mobileFrames ? (() => { const r = __mobileFrames.stop(); delete window.__mobileFrames; return r })() : 'not recording (frames start)'"
 
 # Commands that are the same on both platforms.
-for c in tap doubletap swipe pinch rotate twofinger edge gesture; do eval "cmd_$c() { hid $c \"\$@\"; }"; done
+for c in tap doubletap swipe pinch rotate twofinger edge; do eval "cmd_$c() { hid $c \"\$@\"; }"; done
+cmd_gesture() {   # `run` steps: a mobile command for this platform and device (see Touch.swift), else shell
+  export MOBILE_RUN="'$ROOT/mobile' $platform" MOBILE_PLATFORM="$platform" PATH="$ROOT:$PATH"
+  export MOBILE_COMMANDS="$(declare -F | awk '$3 ~ /^cmd_/ { c = substr($3, 5); gsub(/_/, "-", c); printf "%s ", c }')"
+  hid gesture "$@"
+}
 for c in pages eval console reload net; do eval "cmd_$c() { web $c \"\$@\"; }"; done
 cmd_perf() { page_args "$@"; web perf ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "${ARGS[@]}"; web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$JS_PAGE_TIMING"; }
+cmd_frames() {
+  page_args "$@"; local act="${ARGS[0]:-}" ms="${ARGS[1]:-40}"
+  case "$act" in
+    start) [[ "$ms" =~ ^[0-9]+$ ]] || die "frames [-p MATCH] start [MS]"; web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$(js_frames_start "$ms")" ;;
+    stop) web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$JS_FRAMES_STOP" ;;
+    *) die "frames [-p MATCH] start [MS] | stop" ;;
+  esac
+}
 cmd_sw() {
   page_args "$@"; local act="${ARGS[0]:-list}"
   [[ "$act" =~ ^(list|update|unregister)$ ]] || die "sw [-p MATCH] [list|update|unregister]"
@@ -103,12 +132,16 @@ cmd_tapel() {
         window.__mobileHit = [miss ? 0 : 1, (ev.clientX - v.offsetLeft) * v.scale, (ev.clientY - v.offsetTop) * v.scale]; block(ev) }, {capture: true, once: true});
       types.forEach(t => addEventListener(t, block, opts));
       window.__mobileDone = () => types.forEach(t => removeEventListener(t, block, opts)); setTimeout(window.__mobileDone, 3000);
-      return Math.round((r.left + r.width / 2 - v.offsetLeft) * v.scale) + ' ' + Math.round((r.top + r.height / 2 - v.offsetTop) * v.scale) })()")
+      return Math.round((r.left + r.width / 2 - v.offsetLeft) * v.scale) + ' ' + Math.round((r.top + r.height / 2 - v.offsetTop) * v.scale)
+        + ' ' + Math.max(0, Math.round(screen.height - innerHeight)) })()")
     [[ "$xy" != none && -n "$xy" ]] || die "no element matches \"${ARGS[0]}\""
-    read -r ex ey <<< "$xy"; tx=$((ex + ox)); ty=$((ey + oy))
+    read -r ex ey est <<< "$xy"; tx=$((ex + ox)); ty=$((ey + oy))
     hid tap "$tx" "$ty"; sleep 0.15   # let the trailing click meet the listener
     hit=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "(() => { const h = window.__mobileHit; delete window.__mobileHit; window.__mobileDone?.(); return h ? h.map(Math.round).join(' ') : 'none' })()")
-    if [[ "$hit" == none ]]; then ox=0; oy=0; continue; fi   # landed on browser chrome: retry from no offset
+    # Landed off the page (status bar, browser chrome): retry where the page would start if it sat at the
+    # screen's bottom (an installed iOS web app: below the status bar), then at the top. A tap on the page
+    # corrects the origin exactly.
+    if [[ "$hit" == none ]]; then ox=0; (( oy == est )) && oy=0 || oy=$est; continue; fi
     read -r ok hx hy <<< "$hit"; ox=$((tx - hx)); oy=$((ty - hy)); state_set origin "$ox $oy"
     [[ "$ok" == 1 ]] && { echo "tap $tx $ty"; return; }
   done

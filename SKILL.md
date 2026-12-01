@@ -25,12 +25,12 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
 |---|---|
 | Device | `devices` · `boot NAME` (headless) · `size` · `shot [px]` (iOS in its device frame; `MOBILE_FRAME=0` bare) |
 | Touch | `tap X Y [hold]` · `doubletap` · `swipe X1 Y1 X2 Y2 [sec] [hold]` · `pinch CX CY R1 R2 [sec]` · `rotate CX CY R DEG [sec]` · `twofinger X1 Y1 X2 Y2 [sec]` |
-| Scripted gesture | `gesture "down X Y [X2 Y2]; move X Y [X2 Y2] [sec]; hold SEC; run CMD; up"` — fingers stay down between steps; `run` executes a command mid-gesture (`shot`, `eval`) |
+| Scripted gesture | `gesture "down X Y [X2 Y2]; move X Y [X2 Y2] [sec]; hold SEC; run CMD; up"` — fingers stay down between steps; `run` executes a mobile command for this device mid-gesture (`run shot`, `run eval …`), anything else as a shell command |
 | System | `edge left\|right\|top\|bottom\|topright` (back/forward, notifications, home, Control Center) · `button NAME [hold]` · `buttons` (every name `button` takes) · `type TEXT` · `key CODE` |
 | Screen | `text` (visible text with centre; Android: accessibility tree, iOS: OCR) · `taptext LABEL [wait] [exact]` · `orient portrait\|landscape-left\|landscape-right\|pud` · `hinge [DEG]` (iPhone Duo / foldable AVD; later commands follow the live screen) |
-| Apps | `open URL` · `launch ID` · `kill ID` · `apps` · `openapp LABEL` (Home Screen, web apps too) · `install APP.app\|APK` · `uninstall ID` (iOS also a web app by title; Android `chrome-shortcuts` removes all of Chrome's plain web shortcuts) · `clipboard [TEXT]` (get / set; Android goes through the Chrome page in front) |
+| Apps | `open URL` · `launch ID` · `kill ID` · `apps` · `openapp LABEL` (Home Screen, web apps too) · `install APP.app\|APK` · `uninstall ID` (always names its target; iOS also a web app by title or URL; Android `chrome-shortcuts` removes all of Chrome's plain web shortcuts) · `clipboard [TEXT]` (get / set; Android goes through the Chrome page in front) |
 | Settings | `appearance light\|dark` · `contrast enabled\|disabled` · `textsize NAME` (iOS size names) · `locale de-DE` · `location LAT LON` · `statusbar [clean\|clear]` (09:41) |
-| Web | `pages` · `eval [-p M] JS` (runs as a user gesture; top-level await — multi-statement code with await ends in `return`; prints console output it caused) · `console [-p M] [sec]` · `reload` · `tapel [-p M] SELECTOR` (a real touch at the element, checked where it landed) · `perf [-p M] [sec]` · `net [-p M] [sec] [reload]` · `sw [list\|update\|unregister]` · `reset-site` (iOS clears HttpOnly cookies too) · `network offline\|slow-3g\|fast-3g\|4g\|online` (page and service worker; iOS: `network PROFILE DEV_PORT` once, then open the page through `http://localhost:8900/`; `network stop`) |
+| Web | `pages` · `eval [-p M] JS` (runs as a user gesture; top-level await — multi-statement code with await ends in `return`; prints console output it caused) · `console [-p M] [sec]` · `reload` · `tapel [-p M] SELECTOR` (a real touch at the element, checked where it landed) · `perf [-p M] [sec]` · `frames [-p M] start [ms]` … `frames stop` (frames slower than ms, default 40, with touches and route changes) · `net [-p M] [sec] [reload]` · `sw [list\|update\|unregister]` · `reset-site` (iOS clears HttpOnly cookies too) · `network offline\|slow-3g\|fast-3g\|4g\|online` (page and service worker; iOS: `network PROFILE DEV_PORT` once, then open the page through `http://localhost:8900/`; `network stop`) |
 | Push | `push-permission [APP]` · `push TITLE [BODY] [APP]` — iOS: a real notification from the installed web app; Android: the service worker's `push` handler runs with `event.data` = `{title, body}` |
 | Stats | `stats [MATCH]` (per process) · `mem MATCH` (iOS: footprint/vmmap/heap; Android: meminfo of a package) |
 | Video | `record start [FILE]` · `record stop` · `sheet VIDEO [frames]` (one labelled grid image) · `gif VIDEO [fps] [width]` |
@@ -40,7 +40,7 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
 ## Working efficiently
 
 - Prefer text: read state with `eval`, act with `tapel` / `taptext`; take a small `shot 400` only for visuals.
-- Animations: `record start`, drive with `gesture` (`hold` / `run` to freeze mid-gesture), `record stop`, then read one `sheet VIDEO 12`.
+- Animations: `record start`, drive with `gesture` (`hold` / `run` to freeze mid-gesture), `record stop`, then read one `sheet VIDEO 12`. Jank: `frames start`, drive, `frames stop` — which frames were slow and when, next to the touches.
 - Batch steps in one shell call. iOS allows one inspector client per page: don't run web commands in parallel there.
 
 ## PWA loop
@@ -50,7 +50,7 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
    - iOS: `open URL`; tap Safari's page-menu icon left of the address (`text` finds the address; OCR reads the icon as "="); `taptext Share 5`; `taptext "View More" 5`; `taptext "Add to Home Screen" 5`; `taptext Add 5 exact`.
    - Android: `open URL`; `taptext "More options"`; `taptext "Add to Home screen" 3`; `taptext Install 3 exact`; `taptext "Add to home screen" 3`.
    Then `openapp NAME`; `eval "matchMedia('(display-mode: standalone)').matches"` is true.
-3. `push-permission` once; then edit → `reload` → `eval` / `tapel` / `gesture` / `console 3` / `perf 3` / `net reload` / `orient`.
+3. `push-permission` once; then edit → `reload` → `eval` / `tapel` / `gesture` / `console 3` / `perf 3` / `frames start`…`stop` / `net reload` / `orient`.
 4. Offline and slow networks: `network offline` (or `slow-3g`) / `net reload` / `network online`. Android emulates it in Chrome for the page and its service workers. iOS 27.2's inspector can't, so a local proxy shapes the dev server: `mobile ios network slow-3g 8080`, then `open http://localhost:8900/` (one origin for all profiles; offline refuses connections). To throttle the whole Mac instead, use Apple's Network Link Conditioner (Additional Tools for Xcode). `reset-site` returns to a first visit.
 
 ## Layout
