@@ -4,12 +4,15 @@
 ADB="$SDK/platform-tools/adb"; [[ -x "$ADB" ]] || ADB=$(command -v adb || true)
 adb() { "$ADB" -s "$MOBILE_DEVICE" "$@"; }
 ash() { adb shell "$@" | tr -d '\r'; }   # device shell, without the CRs adb adds
-first_device() { "$ADB" devices 2>/dev/null | awk 'NR > 1 && $2 == "device" && !d { d = $1 } END { print d }'; }
+# The connected device; several (another session may be driving one): none, the caller lists them.
+first_device() { "$ADB" devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { n++; d = $1 } END { if (n == 1) print d }'; }
 
 platform_init() {
   [[ -x "$ADB" ]] || die "no adb (Android SDK platform-tools)"
   export MOBILE_DEVICE="${MOBILE_DEVICE:-$(first_device)}"
-  [[ -n "$MOBILE_DEVICE" ]] || die "no Android device (mobile android boot AVD)"
+  [[ -n "$MOBILE_DEVICE" ]] || { local list; list=$("$ADB" devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print "  " $1 }')
+    [[ -n "$list" ]] && die "several Android devices are connected: pick one with MOBILE_DEVICE=SERIAL"$'\n'"$list"
+    die "no Android device (mobile android boot AVD)"; }
   build droidhid; build droidweb; build media
   export MOBILE_CONSOLE="${MOBILE_DEVICE#emulator-}"
   # One round trip: screen size (an override line comes last and wins), density, rotation, SDK level.
@@ -38,8 +41,8 @@ screen_text() {
     | sed -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' \
     | awk -v k="$SCALE" '{ n = NF; printf "%s", $1; for (i = 2; i <= n - 4; i++) printf " %s", $i; printf "\t%d %d\n", ($(n-3) + $(n-1)) / 2 / k, ($(n-2) + $n) / 2 / k }')
   if [[ -n "$lines" ]]; then echo "$lines"; return; fi
-  screenshot "$STATE_DIR/ocr.png"
-  "$ROOT/bin/media" text "$STATE_DIR/ocr.png" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
+  screenshot "$(state_file ocr.png)"
+  "$ROOT/bin/media" text "$(state_file ocr.png)" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
 }
 screen_size() { awk -v s="$MOBILE_PANEL" -v o="$MOBILE_ORIENT" 'BEGIN { split(s, a, "x"); w = a[1]; h = a[2]; if (o ~ /^landscape/) { t = w; w = h; h = t } printf "%d %d\n", w, h }'; }
 
@@ -136,15 +139,15 @@ cmd_network() {   # held by a background DevTools session on the page and its se
   local profile pid; profile=$(network_profile "${1:-}"); pid=$(state_get network)
   [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; state_rm network
   [[ "$profile" == online ]] && { echo online; return; }
-  MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" network $profile > "$STATE_DIR/network.log" 2>&1 &
-  state_set network "$!"; sleep 1.5; echo "$1: $(cat "$STATE_DIR/network.log")"
+  MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" network $profile > "$(state_file network.log)" 2>&1 &
+  state_set network "$!"; sleep 1.5; echo "$1: $(cat "$(state_file network.log)")"
 }
 cmd_clipboard() {   # through the Chrome page in front (Android has no adb clipboard command)
   [[ $# -gt 0 ]] && { web clipboard "$1"; return; }
-  web clipboard > "$STATE_DIR/clipboard" 2>&1 & local pid=$! hit
+  web clipboard > "$(state_file clipboard)" 2>&1 & local pid=$! hit
   sleep 1.5   # a first read raises Chrome's paste permission prompt: answer it
   if kill -0 "$pid" 2>/dev/null; then hit=$(screen_text | find_text Allow exact); [[ -n "$hit" ]] && hid tap $hit; fi
-  local rc=0; wait "$pid" || rc=$?; cat "$STATE_DIR/clipboard"; return $rc
+  local rc=0; wait "$pid" || rc=$?; cat "$(state_file clipboard)"; return $rc
 }
 cmd_push_permission() {
   # Android's permission for Chrome (13+), then the site's: Chrome ignores DevTools grants, so the page asks
@@ -174,7 +177,7 @@ cmd_record() {   # no time limit on Android 14+ (API 34); older versions stop af
   case "${1:-}" in
     start)
       [[ -z "$rec" ]] || die "already recording"
-      local file="${2:-$STATE_DIR/rec-$(date +%H%M%S).mp4}"
+      local file="${2:-$(state_file "rec-$(date +%H%M%S).mp4")}"
       [[ "${MOBILE_SHOW_TOUCHES:-}" == 1 ]] && ash settings put system show_touches 1   # Android's own touch dots
       local limit=(); (( ${SDK_LEVEL:-0} >= 34 )) && limit=(--time-limit 0)
       adb shell screenrecord --bit-rate 8000000 ${limit[@]+"${limit[@]}"} /sdcard/mobile-rec.mp4 >/dev/null 2>&1 &

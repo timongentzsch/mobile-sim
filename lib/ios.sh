@@ -2,11 +2,14 @@
 
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"   # the Xcode in use (simhid loads its CoreSimulator)
 
-booted_udid() { xcrun simctl list devices booted | awk 'match($0, /[0-9A-F-]{36}/) && !u { u = substr($0, RSTART, RLENGTH) } END { print u }'; }
+# The booted simulator; several booted (another session may be driving one): none, the caller lists them.
+booted_udid() { xcrun simctl list devices booted | awk 'match($0, /[0-9A-F-]{36}/) { n++; u = substr($0, RSTART, RLENGTH) } END { if (n == 1) print u }'; }
 
 platform_init() {
   export MOBILE_DEVICE="${MOBILE_DEVICE:-$(booted_udid)}"
-  [[ -n "$MOBILE_DEVICE" ]] || die "no booted iOS simulator (mobile ios boot \"iPhone 18 Pro Max\")"
+  [[ -n "$MOBILE_DEVICE" ]] || { local list; list=$(xcrun simctl list devices booted | grep -E '[0-9A-F-]{36}' | sed 's/^ */  /')
+    [[ -n "$list" ]] && die "several simulators are booted: pick one with MOBILE_DEVICE=UDID"$'\n'"$list"
+    die "no booted iOS simulator (mobile ios boot \"iPhone 18 Pro Max\")"; }
   build simhid; build simweb; build media; build_simdev
   # iPhone Duo: on the inner screen (after `hinge`), touches go to its digitizer (target 3) in its own
   # coordinates and screenshots/recordings default to display 3.
@@ -38,7 +41,7 @@ framed() { [[ "${MOBILE_FRAME:-1}" == 1 && "$DISPLAY_ID" == 1 ]]; }   # frame ar
 screenshot() { xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" $(framed && echo --mask=alpha) "$1" >/dev/null 2>&1; }
 frame_shot() { framed && "$ROOT/bin/media" frame "$1" "$1" "$(hid chrome)" "$MOBILE_ORIENT" >/dev/null || true; }
 screen_text() {   # Vision OCR: iOS has no element tree for other apps
-  local f="$STATE_DIR/ocr.png" k; k=$(hid scale)
+  local f k; f=$(state_file ocr.png); k=$(hid scale)
   xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" "$f" >/dev/null 2>&1
   "$ROOT/bin/media" text "$f" | awk -F'\t' -v k="$k" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
 }
@@ -77,7 +80,7 @@ cmd_orient() {
   # Wait until it turned (screenshot shape), then for the rotation animation to finish.
   local w h turned=0; [[ "$o" == landscape-* ]] && wide=1 || wide=0
   for _ in 1 2 3 4 5 6; do
-    sleep 0.5; screenshot "$STATE_DIR/orient.png"; read -r w h <<< "$(img_size "$STATE_DIR/orient.png")"
+    sleep 0.5; screenshot "$(state_file orient.png)"; read -r w h <<< "$(img_size "$(state_file orient.png)")"
     (( (w > h) == wide )) && { turned=1; break; }
   done
   (( turned )) || die "the screen did not rotate to $o"
@@ -91,7 +94,7 @@ cmd_hinge() {
   # angle sensor so apps read the new angle.
   dev swap "$1" "${2:-1}" || die "SpringBoard refused the fold"
   hid hinge "$1" 0.3 "$from"; state_set hinge "$1"; sleep 1
-  local f="$STATE_DIR/hinge.png" w h o
+  local f w h o; f=$(state_file hinge.png)
   xcrun simctl io "$MOBILE_DEVICE" screenshot --display=1 "$f" >/dev/null 2>&1
   if "$ROOT/bin/media" black "$f"; then   # the outer screen goes dark when the inner one takes over
     xcrun simctl io "$MOBILE_DEVICE" screenshot --display=3 "$f" >/dev/null 2>&1; read -r w h <<< "$(img_size "$f")"
@@ -142,7 +145,7 @@ cmd_install() { xcrun simctl install "$MOBILE_DEVICE" "${1:?install APP.app}" &&
 cmd_uninstall() {
   # A native app by bundle id, else an installed web app by title or URL. Never a default: without a
   # target web_clip would pick the newest web app.
-  local want="${1:?uninstall BUNDLE_ID|WEBAPP_TITLE|URL}"
+  local want="${1:-}"; [[ -n "$want" ]] || die "uninstall BUNDLE_ID|WEBAPP_TITLE|URL"
   if cmd_apps | grep -qxF "$want"; then xcrun simctl uninstall "$MOBILE_DEVICE" "$want" && echo "uninstalled $want"; return; fi
   local clip; clip=$(web_clip "$want"); rm -rf "$clip"
   xcrun simctl spawn "$MOBILE_DEVICE" launchctl kickstart -k user/foreground/com.apple.SpringBoard >/dev/null 2>&1; sleep 4
@@ -240,7 +243,7 @@ cmd_record() {
   case "${1:-}" in
     start)
       [[ -z "$rec" ]] || die "already recording (${rec#* })"
-      local file="${2:-$STATE_DIR/rec-$(date +%H%M%S).mp4}"; rm -f "${file%.*}.touches" "${file%.*}.start"
+      local file="${2:-$(state_file "rec-$(date +%H%M%S).mp4")}"; rm -f "${file%.*}.touches" "${file%.*}.start"
       xcrun simctl io "$MOBILE_DEVICE" recordVideo --codec=h264 --display="$DISPLAY_ID" --force "$file" > "${file%.*}.log" 2>&1 &
       state_set rec "$! $file"
       # The first frame is captured when simctl says so: stamp that moment to align touch indicators.

@@ -2,7 +2,7 @@
 # mobile: one interface for iOS simulators and Android emulators.
 #   mobile [ios|android] COMMAND [ARGS]
 # Platform: the first argument, else $MOBILE_PLATFORM, else whichever one is running. Device: $MOBILE_DEVICE
-# (UDID / adb serial), else the first booted one. Coordinates are points (= CSS px) as currently shown.
+# (UDID / adb serial), else the only booted one (several: it stops and lists them). Coordinates are points (= CSS px) as currently shown.
 #
 # Device     devices · boot NAME · size · shot [px] · record start [FILE] | stop · sheet VIDEO [n] · gif VIDEO [fps]
 # Touch      tap X Y [hold] · doubletap X Y · swipe X1 Y1 X2 Y2 [sec] [hold] · pinch CX CY R1 R2 [sec]

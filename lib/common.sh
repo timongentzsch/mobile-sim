@@ -157,7 +157,7 @@ network_profile() {
 cmd_text() { screen_text; }
 cmd_taptext() { tap_text "${1:?taptext LABEL [waitSec] [exact]}" "${2:-0}" "${3:-}"; }
 cmd_shot() {
-  local out="$STATE_DIR/shot.png"
+  local out; out=$(state_file shot.png)
   screenshot "$out"; sips -Z "${1:-$SHOT_SIZE}" "$out" >/dev/null
   # Inside a gesture's `run` step the fingers down are known: mark them on request.
   if [[ "${MOBILE_SHOW_TOUCHES:-}" == 1 && -n "${MOBILE_TOUCHES:-}" ]]; then

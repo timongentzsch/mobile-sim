@@ -10,7 +10,7 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
 ```
 (e.g. `~/.claude/skills/mobile-sim/mobile` or `~/.codex/skills/mobile-sim/mobile`)
 
-- Platform: the first argument, else `MOBILE_PLATFORM`, else whichever one is running. Device: `MOBILE_DEVICE` (UDID / adb serial), else the first booted.
+- Platform: the first argument, else `MOBILE_PLATFORM`, else whichever one is running. Device: `MOBILE_DEVICE` (UDID / adb serial), else the only booted one — with several booted it stops and lists them (another session may be driving one).
 - Coordinates are **points as currently shown** on both platforms (iOS points, Android dp) — the same units as CSS px in the page, so `getBoundingClientRect` values, `text` output and `tap` agree. `size` prints width, height and the pixel scale (screenshot px = points × scale).
 - Every command exits non-zero with a reason. Helpers compile on first use (Xcode's `swiftc`); nothing else is installed.
 
@@ -55,7 +55,7 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
 
 ## Layout
 
-`mobile` (entry, platform choice) · `lib/common.sh` (constants, state, build, shared JavaScript, shared commands) · `lib/ios.sh`, `lib/android.sh` (each platform's commands) · `swift/shared/` (gesture engine and orientation mapping, inspector value printing, request log) · `swift/<helper>/` (simhid: iOS input over XPC to dtuhidd · simweb: Safari inspector over webinspectord · simdev: runs inside the iOS simulator (hinge, display swap, stats) · media: video/OCR/frames/images · throttle: iOS network proxy · droidhid: Android touch via the emulator console · droidweb: Chrome DevTools) · `bin/` (built helpers). State lives in `$TMPDIR/mobile-sim/`.
+`mobile` (entry, platform choice) · `lib/common.sh` (constants, state, build, shared JavaScript, shared commands) · `lib/ios.sh`, `lib/android.sh` (each platform's commands) · `swift/shared/` (gesture engine and orientation mapping, inspector value printing, request log) · `swift/<helper>/` (simhid: iOS input over XPC to dtuhidd · simweb: Safari inspector over webinspectord · simdev: runs inside the iOS simulator (hinge, display swap, stats) · media: video/OCR/frames/images · throttle: iOS network proxy · droidhid: Android touch via the emulator console · droidweb: Chrome DevTools) · `bin/` (built helpers). State lives in `$TMPDIR/mobile-sim/`, per device (`<device>.shot.png`, …), so sessions on different devices never overwrite each other.
 
 ## Limits
 
