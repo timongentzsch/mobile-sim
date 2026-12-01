@@ -25,7 +25,7 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
 |---|---|
 | Device | `devices` · `boot NAME` (headless) · `size` · `shot [px]` (iOS in its device frame; `MOBILE_FRAME=0` bare) |
 | Touch | `tap X Y [hold]` · `doubletap` · `swipe X1 Y1 X2 Y2 [sec] [hold]` · `pinch CX CY R1 R2 [sec]` · `rotate CX CY R DEG [sec]` · `twofinger X1 Y1 X2 Y2 [sec]` |
-| Scripted gesture | `gesture "down X Y [X2 Y2]; move X Y [X2 Y2] [sec]; hold SEC; run CMD; up"` — fingers stay down between steps; `run` executes a mobile command for this device mid-gesture (`run shot`, `run eval …`), anything else as a shell command |
+| Scripted gesture | `gesture "down X Y [X2 Y2]; move X Y [X2 Y2] [sec]; hold SEC; run CMD; up"` — fingers stay down between steps; `run` executes a shell command mid-gesture, with `mobile` on PATH for this device (`run mobile ios shot 400`, `run mobile ios eval …`) |
 | System | `edge left\|right\|top\|bottom\|topright` (back/forward, notifications, home, Control Center) · `button NAME [hold]` · `buttons` (every name `button` takes) · `type TEXT` · `key CODE` |
 | Screen | `text` (visible text with centre; Android: accessibility tree, iOS: OCR) · `taptext LABEL [wait] [exact]` · `orient portrait\|landscape-left\|landscape-right\|pud` · `hinge [DEG]` (iPhone Duo / foldable AVD; later commands follow the live screen) |
 | Apps | `open URL` · `launch ID` · `kill ID` · `apps` · `openapp LABEL` (Home Screen, web apps too) · `install APP.app\|APK` · `uninstall ID` (always names its target; iOS also a web app by title or URL; Android `chrome-shortcuts` removes all of Chrome's plain web shortcuts) · `clipboard [TEXT]` (get / set; Android goes through the Chrome page in front) |
