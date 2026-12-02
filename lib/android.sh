@@ -31,17 +31,12 @@ cdp_port() {
 }
 web() { MOBILE_CDP_PORT="$(cdp_port)" "$ROOT/bin/droidweb" "$@"; }
 screenshot() { adb exec-out screencap -p > "$1"; }
-# No frame artwork for emulator skins: a plain body around the screen, with the screen's corners and display
-# cutout as the device reports them (in its natural orientation, display pixels).
-frame_shot() {
+frame_shot() {   # no artwork for emulator skins: a plain body, with the screen's corners and cutout as reported
   [[ "${MOBILE_FRAME:-1}" == 1 ]] || return 0
-  local r spec
-  { read -r r; IFS= read -r spec; } < <(ash 'dumpsys window displays' | awk '
-    /RoundedCorner\{position=TopLeft/ && r == "" { split($0, a, "position=TopLeft, radius="); r = a[2] + 0 }
-    /cutoutSpec=\{/ && s == "" { split($0, a, "cutoutSpec=\\{"); split(a[2], b, "}"); s = b[1] }
-    END { print r + 0; print s }')
-  "$ROOT/bin/media" bezel "$1" "$1" "$MOBILE_ORIENT" "$(awk -v p="$MOBILE_PANEL" -v k="$SCALE" 'BEGIN { split(p, a, "x"); printf "%d", a[1] * k + 0.5 }')" \
-    "${r:-0}" "$spec" "$SCALE" >/dev/null || true
+  local d r=0 spec=; d=$(ash 'dumpsys window displays')
+  [[ $d =~ TopLeft,\ radius=([0-9]+) ]] && r=${BASH_REMATCH[1]}
+  [[ $d =~ cutoutSpec=\{([^\}]*) ]] && spec=${BASH_REMATCH[1]}
+  "$ROOT/bin/media" bezel "$1" "$1" "$MOBILE_ORIENT" "${MOBILE_PANEL%x*}" "$SCALE" "$r" "$spec" >/dev/null || true
 }
 screen_text() {
   # The accessibility tree (final layout positions); OCR when it has nothing (e.g. drawn text).
