@@ -2,7 +2,7 @@
 //   media sheet IN.mp4 OUT.png [frames=12] [start] [end]   grid of evenly spaced frames, each labelled with its time
 //   media gif   IN.mp4 OUT.gif [fps=12] [width=360] [start] [end]
 //   media mark  IN.png OUT.png WxH "x,y;x2,y2"              draw touch indicators on a screenshot (points)
-//   media frame IN.png OUT.png CHROME_DIR ORIENTATION      put a screenshot into its DeviceHub device frame
+//   media frame IN.png OUT.png CHROME_DIR ORIENTATION [SCALE]   put a screenshot into its DeviceHub device frame
 //   media black IN.png                                     exit 0 if the image is (nearly) all black: a dark display
 //   media text  IN.png                                     visible text (Vision OCR): "text<TAB>cx cy w h" in pixels, top-left origin
 // With MOBILE_SHOW_TOUCHES=1, sheet and gif draw where fingers were, from IN.touches (logged by simhid while
@@ -77,7 +77,7 @@ if mode == "frame" {
   // button PDFs anchored to the sides (chrome.json "images" and "inputs"). Composed in portrait, in points
   // scaled to the screenshot's pixels, then turned to match the screenshot's orientation.
   guard args.count >= 5, let src = CGImageSourceCreateWithURL(input as CFURL, nil), var shot = CGImageSourceCreateImageAtIndex(src, 0, nil)
-  else { die("frame IN.png OUT.png CHROME_DIR ORIENTATION") }
+  else { die("frame IN.png OUT.png CHROME_DIR ORIENTATION [SCALE]") }
   let dir = URL(fileURLWithPath: args[3]).appendingPathComponent("Contents/Resources")
   guard let data = try? Data(contentsOf: dir.appendingPathComponent("chrome.json")),
         let chrome = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let images = chrome["images"] as? [String: Any]
@@ -109,11 +109,13 @@ if mode == "frame" {
   let sizing = images["sizing"] as? [String: Double] ?? [:], pad = images["devicePadding"] as? [String: Double] ?? [:]
   let bl = sizing["leftWidth"] ?? 18, br = sizing["rightWidth"] ?? 18, bt = sizing["topHeight"] ?? 18, bb = sizing["bottomHeight"] ?? 18
   let pl = pad["left"] ?? 0, pr = pad["right"] ?? 0, pt = pad["top"] ?? 0, pb = pad["bottom"] ?? 0
-  // The screen in points is the composite minus the bezel; the screenshot fills it, at any scale.
+  // The screen in points is the composite minus the bezel, else the screenshot at the device's scale
+  // (SCALE: 2 on home-button iPhones, the iPhone 11/XR and iPads, whose chromes have no composite).
+  let scale = args.count > 5 ? Double(args[5]) ?? 3 : 3
   let cornerTL = (images["topLeft"] as? String).flatMap(pdf).map(size) ?? CGSize(width: 110, height: 110)
   let cornerBR = (images["bottomRight"] as? String).flatMap(pdf).map(size) ?? cornerTL
   let composite = (images["composite"] as? String).flatMap(pdf).map(size)
-  let screenPt = composite.map { CGSize(width: $0.width - bl - br, height: $0.height - bt - bb) } ?? CGSize(width: Double(shot.width) / 3, height: Double(shot.height) / 3)
+  let screenPt = composite.map { CGSize(width: $0.width - bl - br, height: $0.height - bt - bb) } ?? CGSize(width: Double(shot.width) / scale, height: Double(shot.height) / scale)
   let s = Double(shot.width) / screenPt.width                      // pixels per point
   let W = (screenPt.width + bl + br + pl + pr) * s, H = (screenPt.height + bt + bb + pt + pb) * s
   let ctx = rgbContext(Int(W.rounded()), Int(H.rounded()))
@@ -123,14 +125,23 @@ if mode == "frame" {
     for input in chrome["inputs"] as? [[String: Any]] ?? [] where (input["onTop"] as? Bool ?? false) == onTop {
       guard let name = input["image"] as? String, let p = pdf(name), let off = (input["offsets"] as? [String: Any])?["normal"] as? [String: Double] else { continue }
       let sz = size(p), x = off["x"] ?? 0, y = off["y"] ?? 0
-      let anchor = input["anchor"] as? String ?? "left"
-      let left: Double
-      switch anchor {
-      case "right": left = pl + screenPt.width + bl + br - abs(x)
-      case "top", "bottom": left = pl + x
-      default: left = pl + x - sz.width
+      let anchor = input["anchor"] as? String ?? "left", align = input["align"] as? String ?? "leading"
+      let bw = screenPt.width + bl + br, bh = screenPt.height + bt + bb
+      // Along its edge a button sits from the leading end (offset to its near side), centred, or from
+      // the trailing end (a negative offset to its far side): the home button is centred, an iPad's top
+      // button trailing.
+      func along(_ length: Double, _ extent: Double, _ o: Double) -> Double {
+        align == "center" ? (length - extent) / 2 + o : align == "trailing" ? length + o - extent : o
       }
-      let top = anchor == "bottom" ? pt + screenPt.height + bt + bb + y : anchor == "top" ? pt - sz.height + y : pt + y
+      let left: Double, top: Double
+      switch anchor {
+      case "top", "bottom":
+        left = pl + along(bw, sz.width, x)
+        top = anchor == "bottom" ? pt + bh + y : pt - sz.height + y
+      default:
+        left = anchor == "right" ? pl + bw - abs(x) : pl + x - sz.width
+        top = pt + along(bh, sz.height, y)
+      }
       draw(ctx, name, CGRect(x: left * s, y: H - (top + sz.height) * s, width: sz.width * s, height: sz.height * s))
     }
   }

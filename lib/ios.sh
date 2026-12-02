@@ -36,7 +36,7 @@ web() { "$ROOT/bin/simweb" "$@"; }
 dev() { xcrun simctl spawn "$MOBILE_DEVICE" "$ROOT/bin/simdev" "$@"; }
 framed() { [[ "${MOBILE_FRAME:-1}" == 1 && "$DISPLAY_ID" == 1 ]]; }   # frame artwork exists for the main display
 screenshot() { xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" $(framed && echo --mask=alpha) "$1" >/dev/null 2>&1; }
-frame_shot() { framed && "$ROOT/bin/media" frame "$1" "$1" "$(hid chrome)" "$MOBILE_ORIENT" >/dev/null || true; }
+frame_shot() { framed && "$ROOT/bin/media" frame "$1" "$1" "$(hid chrome)" "$MOBILE_ORIENT" "$(hid scale)" >/dev/null || true; }
 screen_text() {   # Vision OCR: iOS has no element tree for other apps
   local f k; f=$(state_file ocr.png); k=$(hid scale)
   xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" "$f" >/dev/null 2>&1
