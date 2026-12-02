@@ -84,10 +84,14 @@ if mode == "frame" {
   else { die("no chrome at \(dir.path)") }
   func pdf(_ name: String) -> CGPDFPage? { CGPDFDocument(dir.appendingPathComponent(name + ".pdf") as CFURL)?.page(at: 1) }
   func size(_ p: CGPDFPage) -> CGSize { p.getBoxRect(.mediaBox).size }
-  func draw(_ ctx: CGContext, _ name: String, _ r: CGRect) {
+  func draw(_ ctx: CGContext, _ name: String, _ rect: CGRect) {
     guard let p = pdf(name) else { return }
     let box = p.getBoxRect(.mediaBox)
-    ctx.saveGState(); ctx.translateBy(x: r.minX, y: r.minY); ctx.scaleBy(x: r.width / box.width, y: r.height / box.height)
+    // Whole pixels, so neighbouring slices meet without a seam; clipped, because drawPDFPage paints
+    // artwork outside the media box too, and a 1-pt edge slice stretched ~2000x smeared it across.
+    let x0 = rect.minX.rounded(), y0 = rect.minY.rounded()
+    let r = CGRect(x: x0, y: y0, width: rect.maxX.rounded() - x0, height: rect.maxY.rounded() - y0)
+    ctx.saveGState(); ctx.clip(to: r); ctx.translateBy(x: r.minX, y: r.minY); ctx.scaleBy(x: r.width / box.width, y: r.height / box.height)
     ctx.translateBy(x: -box.minX, y: -box.minY); ctx.drawPDFPage(p); ctx.restoreGState()
   }
   // Turn the screenshot back to portrait (the chrome's own orientation).
