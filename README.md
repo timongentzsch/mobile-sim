@@ -18,7 +18,7 @@ It was made for PWA development: touch the app like a person would, read and run
 |---|---|---|
 | Touch | tap, swipe, drag, pinch, rotate, two-finger, edge gestures, scripted multi-step gestures that keep fingers down | same |
 | Keys and device | hardware buttons, typing, rotation, iPhone Duo hinge (both screens) | buttons, typing, rotation, foldable AVDs |
-| Screen | screenshots in the device frame, recordings, contact sheets and GIFs with touch indicators, text lookup by OCR | screenshots, recordings with touch dots, accessibility tree |
+| Screen | screenshots in the device frame, recordings, contact sheets and GIFs with touch indicators, text lookup by OCR | screenshots in a plain phone body, recordings with touch dots, accessibility tree |
 | Browser debugger | Safari Web Inspector: eval, console, timelines, network log | Chrome DevTools: eval, console, frame timing, network log |
 | PWA | service workers, site reset, offline and throttled networks (local proxy), notifications from the installed web app | service workers, site reset, offline and throttled networks, push into the service worker |
 | Settings, apps | dark mode, text size, contrast, locale, location, clean status bar, clipboard, native app install | same |
@@ -91,7 +91,7 @@ swift/<helper>/   simhid simweb simdev media throttle droidhid droidweb
 - iOS 27.2's inspector can't throttle, so `mobile ios network` shapes the dev server through a local proxy (`http://localhost:8900/`). Apple's Network Link Conditioner (Additional Tools for Xcode) throttles the whole Mac instead.
 - iOS `push` runs no service-worker code: iOS 27.2 lists no service workers to the inspector, and the simulator can't receive real Web Push. Test the handler on Android.
 - iOS native UI is found by OCR; Android has the accessibility tree.
-- Android screenshots are unframed; recordings stop after 180 s before Android 14.
+- Android screenshots get a plain phone body with the corners and display cutout the device reports (emulator skins have no artwork); recordings stop after 180 s before Android 14.
 - Built and tested with Xcode 27.2 (iOS 27.2 runtime) and an Android 16 emulator. Simulator internals change between Xcode releases.
 
 ## Credits

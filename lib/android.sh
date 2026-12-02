@@ -31,7 +31,13 @@ cdp_port() {
 }
 web() { MOBILE_CDP_PORT="$(cdp_port)" "$ROOT/bin/droidweb" "$@"; }
 screenshot() { adb exec-out screencap -p > "$1"; }
-frame_shot() { :; }   # no frame artwork for emulator skins
+frame_shot() {   # no artwork for emulator skins: a plain body, with the screen's corners and cutout as reported
+  [[ "${MOBILE_FRAME:-1}" == 1 ]] || return 0
+  local d r=0 spec=; d=$(ash 'dumpsys window displays')
+  [[ $d =~ TopLeft,\ radius=([0-9]+) ]] && r=${BASH_REMATCH[1]}
+  [[ $d =~ cutoutSpec=\{([^\}]*) ]] && spec=${BASH_REMATCH[1]}
+  "$ROOT/bin/media" bezel "$1" "$1" "$MOBILE_ORIENT" "${MOBILE_PANEL%x*}" "$SCALE" "$r" "$spec" >/dev/null || true
+}
 screen_text() {
   # The accessibility tree (final layout positions); OCR when it has nothing (e.g. drawn text).
   local lines
