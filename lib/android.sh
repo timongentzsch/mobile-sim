@@ -31,7 +31,12 @@ cdp_port() {
 }
 web() { MOBILE_CDP_PORT="$(cdp_port)" "$ROOT/bin/droidweb" "$@"; }
 screenshot() { adb exec-out screencap -p > "$1"; }
-frame_shot() { :; }   # no frame artwork for emulator skins
+# No frame artwork for emulator skins: a plain body around the screen, its corners as the device reports them.
+frame_shot() {
+  [[ "${MOBILE_FRAME:-1}" == 1 ]] || return 0
+  local r; r=$(ash 'dumpsys window displays' | awk -F'radius=' '/position=TopLeft/ && r == "" { r = $2 + 0 } END { print r + 0 }')
+  "$ROOT/bin/media" bezel "$1" "$1" "${r:-0}" "$MOBILE_ORIENT" >/dev/null || true
+}
 screen_text() {
   # The accessibility tree (final layout positions); OCR when it has nothing (e.g. drawn text).
   local lines

@@ -3,6 +3,7 @@
 //   media gif   IN.mp4 OUT.gif [fps=12] [width=360] [start] [end]
 //   media mark  IN.png OUT.png WxH "x,y;x2,y2"              draw touch indicators on a screenshot (points)
 //   media frame IN.png OUT.png CHROME_DIR ORIENTATION [SCALE]   put a screenshot into its DeviceHub device frame
+//   media bezel IN.png OUT.png RADIUS_PX ORIENTATION      draw a plain phone body around an Android screenshot
 //   media black IN.png                                     exit 0 if the image is (nearly) all black: a dark display
 //   media text  IN.png                                     visible text (Vision OCR): "text<TAB>cx cy w h" in pixels, top-left origin
 // With MOBILE_SHOW_TOUCHES=1, sheet and gif draw where fingers were, from IN.touches (logged by simhid while
@@ -13,7 +14,7 @@ import ImageIO
 import Vision
 import UniformTypeIdentifiers
 
-guard args.count >= 2 else { die("usage: media sheet|gif|mark|frame|black|text IN ...") }
+guard args.count >= 2 else { die("usage: media sheet|gif|mark|frame|bezel|black|text IN ...") }
 let mode = args[0], input = URL(fileURLWithPath: args[1]), output = URL(fileURLWithPath: args.count > 2 ? args[2] : "/dev/null")
 
 // A mostly transparent dot per finger, readable on light and dark content.
@@ -33,6 +34,14 @@ func parsePoints(_ s: String) -> [CGPoint] {
 func rgbContext(_ w: Int, _ h: Int) -> CGContext {
   CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+}
+func rotated(_ img: CGImage, quarterTurns q: Int) -> CGImage {   // q > 0: clockwise
+  let turns = ((q % 4) + 4) % 4; if turns == 0 { return img }
+  let (w, h) = turns % 2 == 1 ? (img.height, img.width) : (img.width, img.height)
+  let ctx = rgbContext(w, h)
+  ctx.translateBy(x: CGFloat(w) / 2, y: CGFloat(h) / 2); ctx.rotate(by: -CGFloat(turns) * .pi / 2)
+  ctx.draw(img, in: CGRect(x: -CGFloat(img.width) / 2, y: -CGFloat(img.height) / 2, width: CGFloat(img.width), height: CGFloat(img.height)))
+  return ctx.makeImage()!
 }
 func write(_ img: CGImage, _ type: UTType) {
   let dest = CGImageDestinationCreateWithURL(output as CFURL, type.identifier as CFString, 1, nil)!
@@ -72,6 +81,40 @@ if mode == "mark" {
   write(ctx.makeImage()!, .png); print(output.path); exit(0)
 }
 
+if mode == "bezel" {
+  // Android has no frame artwork (emulator skins are bare screens, Android Studio's device art covers a few
+  // Pixels): a plain phone body drawn around the screenshot. The screen's corners as the device reports
+  // them (RADIUS, pixels; 0 = square), a bezel and body corner that follow from it, power and volume on
+  // the device's right edge. Drawn in portrait, then turned like the screenshot (ORIENTATION).
+  guard args.count >= 5, let src = CGImageSourceCreateWithURL(input as CFURL, nil), var shot = CGImageSourceCreateImageAtIndex(src, 0, nil),
+        let radius = Double(args[3])
+  else { die("bezel IN.png OUT.png RADIUS_PX ORIENTATION") }
+  let orient = args[4], toPortrait = orient == "landscape-left" ? 1 : orient == "landscape-right" ? -1 : orient == "pud" ? 2 : 0
+  shot = rotated(shot, quarterTurns: toPortrait)
+  let w = Double(shot.width), h = Double(shot.height), u = w / 100           // u: 1% of the screen's width
+  let bezel = (2.2 * u).rounded(), button = (0.9 * u).rounded()
+  let W = w + 2 * (bezel + button), H = h + 2 * bezel
+  let ctx = rgbContext(Int(W), Int(H))
+  let body = CGRect(x: button, y: 0, width: w + 2 * bezel, height: H), screen = body.insetBy(dx: bezel, dy: bezel)
+  let r = max(radius, 3 * u)
+  // Power above volume on the right edge, a third and half way down (as on Pixels and most Android phones).
+  ctx.setFillColor(CGColor(gray: 0.16, alpha: 1))
+  for (from, length) in [(0.22, 0.07), (0.33, 0.13)] {
+    let y = H * (1 - from) - H * length
+    ctx.addPath(CGPath(roundedRect: CGRect(x: body.maxX - button, y: y, width: 2 * button, height: H * length),
+                       cornerWidth: button * 0.9, cornerHeight: button * 0.9, transform: nil))
+  }
+  ctx.fillPath()
+  ctx.addPath(CGPath(roundedRect: body, cornerWidth: r + bezel, cornerHeight: r + bezel, transform: nil))
+  ctx.setFillColor(CGColor(gray: 0.08, alpha: 1)); ctx.fillPath()
+  ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 0.5 * u, dy: 0.5 * u), cornerWidth: r + bezel - 0.5 * u, cornerHeight: r + bezel - 0.5 * u, transform: nil))
+  ctx.setStrokeColor(CGColor(gray: 0.24, alpha: 1)); ctx.setLineWidth(max(1, 0.25 * u)); ctx.strokePath()
+  ctx.saveGState()
+  if radius > 0 { ctx.addPath(CGPath(roundedRect: screen, cornerWidth: radius, cornerHeight: radius, transform: nil)); ctx.clip() }
+  ctx.draw(shot, in: screen); ctx.restoreGState()
+  write(rotated(ctx.makeImage()!, quarterTurns: -toPortrait), .png); print(output.path); exit(0)
+}
+
 if mode == "frame" {
   // DeviceHub chrome: a nine-slice bezel (corner PDFs, 1-pt edge PDFs stretched) around the screen, plus
   // button PDFs anchored to the sides (chrome.json "images" and "inputs"). Composed in portrait, in points
@@ -96,14 +139,6 @@ if mode == "frame" {
   }
   // Turn the screenshot back to portrait (the chrome's own orientation).
   let orient = args[4]
-  func rotated(_ img: CGImage, quarterTurns q: Int) -> CGImage {   // q > 0: clockwise
-    let turns = ((q % 4) + 4) % 4; if turns == 0 { return img }
-    let (w, h) = turns % 2 == 1 ? (img.height, img.width) : (img.width, img.height)
-    let ctx = rgbContext(w, h)
-    ctx.translateBy(x: CGFloat(w) / 2, y: CGFloat(h) / 2); ctx.rotate(by: -CGFloat(turns) * .pi / 2)
-    ctx.draw(img, in: CGRect(x: -CGFloat(img.width) / 2, y: -CGFloat(img.height) / 2, width: CGFloat(img.width), height: CGFloat(img.height)))
-    return ctx.makeImage()!
-  }
   let toPortrait = orient == "landscape-left" ? 1 : orient == "landscape-right" ? -1 : 0   // sign checked against a framed landscape shot
   if shot.width > shot.height { shot = rotated(shot, quarterTurns: toPortrait == 0 ? 1 : toPortrait) }
   let sizing = images["sizing"] as? [String: Double] ?? [:], pad = images["devicePadding"] as? [String: Double] ?? [:]
