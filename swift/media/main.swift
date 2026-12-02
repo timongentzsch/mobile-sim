@@ -3,7 +3,7 @@
 //   media gif   IN.mp4 OUT.gif [fps=12] [width=360] [start] [end]
 //   media mark  IN.png OUT.png WxH "x,y;x2,y2"              draw touch indicators on a screenshot (points)
 //   media frame IN.png OUT.png CHROME_DIR ORIENTATION [SCALE]   put a screenshot into its DeviceHub device frame
-//   media bezel IN.png OUT.png RADIUS_PX ORIENTATION      draw a plain phone body around an Android screenshot
+//   media bezel IN.png OUT.png ORIENTATION DISPLAY_W RADIUS [CUTOUT DENSITY]   a plain phone body around an Android screenshot
 //   media black IN.png                                     exit 0 if the image is (nearly) all black: a dark display
 //   media text  IN.png                                     visible text (Vision OCR): "text<TAB>cx cy w h" in pixels, top-left origin
 // With MOBILE_SHOW_TOUCHES=1, sheet and gif draw where fingers were, from IN.touches (logged by simhid while
@@ -83,35 +83,93 @@ if mode == "mark" {
 
 if mode == "bezel" {
   // Android has no frame artwork (emulator skins are bare screens, Android Studio's device art covers a few
-  // Pixels): a plain phone body drawn around the screenshot. The screen's corners as the device reports
-  // them (RADIUS, pixels; 0 = square), a bezel and body corner that follow from it, power and volume on
-  // the device's right edge. Drawn in portrait, then turned like the screenshot (ORIENTATION).
-  guard args.count >= 5, let src = CGImageSourceCreateWithURL(input as CFURL, nil), var shot = CGImageSourceCreateImageAtIndex(src, 0, nil),
-        let radius = Double(args[3])
-  else { die("bezel IN.png OUT.png RADIUS_PX ORIENTATION") }
-  let orient = args[4], toPortrait = orient == "landscape-left" ? 1 : orient == "landscape-right" ? -1 : orient == "pud" ? 2 : 0
+  // Pixels): a plain phone body drawn around the screenshot. Device values are in the display's pixels
+  // (DISPLAY_W wide in portrait; the screenshot may be smaller): the screen's corner RADIUS (0 = none
+  // reported, as on emulators: a typical phone's then) and the display cutout as Android describes it
+  // (CUTOUT: `dumpsys window` cutoutSpec, an SVG path with @dp/@left/@right/@bottom markers; DENSITY = dpi
+  // / 160), drawn black over the screen. Power and volume on the device's right edge. Drawn in portrait,
+  // then turned like the screenshot (ORIENTATION).
+  guard args.count >= 6, let src = CGImageSourceCreateWithURL(input as CFURL, nil), var shot = CGImageSourceCreateImageAtIndex(src, 0, nil),
+        let displayW = Double(args[4]), let reported = Double(args[5])
+  else { die("bezel IN.png OUT.png ORIENTATION DISPLAY_W RADIUS [CUTOUT DENSITY]") }
+  let orient = args[3], toPortrait = orient == "landscape-left" ? 1 : orient == "landscape-right" ? -1 : orient == "pud" ? 2 : 0
   shot = rotated(shot, quarterTurns: toPortrait)
-  let w = Double(shot.width), h = Double(shot.height), u = w / 100           // u: 1% of the screen's width
+  let w = Double(shot.width), h = Double(shot.height), k = w / displayW, u = w / 100   // k: shot px per display px
+  let radius = (reported > 0 ? reported : 0.09 * displayW) * k
   let bezel = (2.2 * u).rounded(), button = (0.9 * u).rounded()
   let W = w + 2 * (bezel + button), H = h + 2 * bezel
   let ctx = rgbContext(Int(W), Int(H))
   let body = CGRect(x: button, y: 0, width: w + 2 * bezel, height: H), screen = body.insetBy(dx: bezel, dy: bezel)
-  let r = max(radius, 3 * u)
-  // Power above volume on the right edge, a third and half way down (as on Pixels and most Android phones).
+  // Power above volume on the right edge (as on Pixels and most Android phones).
   ctx.setFillColor(CGColor(gray: 0.16, alpha: 1))
   for (from, length) in [(0.22, 0.07), (0.33, 0.13)] {
-    let y = H * (1 - from) - H * length
-    ctx.addPath(CGPath(roundedRect: CGRect(x: body.maxX - button, y: y, width: 2 * button, height: H * length),
+    ctx.addPath(CGPath(roundedRect: CGRect(x: body.maxX - button, y: H * (1 - from - length), width: 2 * button, height: H * length),
                        cornerWidth: button * 0.9, cornerHeight: button * 0.9, transform: nil))
   }
   ctx.fillPath()
-  ctx.addPath(CGPath(roundedRect: body, cornerWidth: r + bezel, cornerHeight: r + bezel, transform: nil))
+  // The body follows the screen's corner at the bezel's distance, so the bezel is even all round.
+  ctx.addPath(CGPath(roundedRect: body, cornerWidth: radius + bezel, cornerHeight: radius + bezel, transform: nil))
   ctx.setFillColor(CGColor(gray: 0.08, alpha: 1)); ctx.fillPath()
-  ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 0.5 * u, dy: 0.5 * u), cornerWidth: r + bezel - 0.5 * u, cornerHeight: r + bezel - 0.5 * u, transform: nil))
+  let rim = body.insetBy(dx: 0.5 * u, dy: 0.5 * u), rr = radius + bezel - 0.5 * u
+  ctx.addPath(CGPath(roundedRect: rim, cornerWidth: rr, cornerHeight: rr, transform: nil))
   ctx.setStrokeColor(CGColor(gray: 0.24, alpha: 1)); ctx.setLineWidth(max(1, 0.25 * u)); ctx.strokePath()
   ctx.saveGState()
-  if radius > 0 { ctx.addPath(CGPath(roundedRect: screen, cornerWidth: radius, cornerHeight: radius, transform: nil)); ctx.clip() }
-  ctx.draw(shot, in: screen); ctx.restoreGState()
+  ctx.addPath(CGPath(roundedRect: screen, cornerWidth: radius, cornerHeight: radius, transform: nil)); ctx.clip()
+  ctx.draw(shot, in: screen)
+  if args.count > 7, !args[6].isEmpty, let density = Double(args[7]) {
+    let path = CGMutablePath(), displayH = displayW * h / w
+    // Android's CutoutSpecification: x from the centre unless @left/@right, y from the top (@bottom: a second
+    // shape from the bottom edge), @dp = density-independent units.
+    let unit = args[6].contains("@dp") ? density : 1
+    for (n, section) in args[6].components(separatedBy: "@bottom").enumerated() {
+      let ox = section.contains("@left") ? 0 : section.contains("@right") ? displayW : displayW / 2, oy = n == 0 ? 0 : displayH
+      let re = try! NSRegularExpression(pattern: "[MmLlHhVvCcQqAaZz]|-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE]-?\\d+)?")
+      let src = section.replacingOccurrences(of: "@[a-z_]+", with: " ", options: .regularExpression)
+      var toks = re.matches(in: src, range: NSRange(src.startIndex..., in: src)).map { String(src[Range($0.range, in: src)!]) }[...]
+      func pt(_ x: Double, _ y: Double) -> CGPoint {   // spec units → screenshot pixels (CG origin bottom-left)
+        CGPoint(x: screen.minX + (ox + x * unit) * k, y: screen.maxY - (oy + y * unit) * k)
+      }
+      var cmd = "M", cur = (0.0, 0.0), start = (0.0, 0.0)
+      func num() -> Double { Double(toks.popFirst() ?? "0") ?? 0 }
+      while let t = toks.first {
+        if t.first!.isLetter { cmd = t; toks.removeFirst(); if cmd == "Z" || cmd == "z" { path.closeSubpath(); cur = start; continue } }
+        let rel = cmd == cmd.lowercased(), bx = rel ? cur.0 : 0, by = rel ? cur.1 : 0
+        switch cmd.uppercased() {
+        case "M": cur = (bx + num(), by + num()); start = cur; path.move(to: pt(cur.0, cur.1)); cmd = rel ? "l" : "L"
+        case "L": cur = (bx + num(), by + num()); path.addLine(to: pt(cur.0, cur.1))
+        case "H": cur.0 = bx + num(); path.addLine(to: pt(cur.0, cur.1))
+        case "V": cur.1 = by + num(); path.addLine(to: pt(cur.0, cur.1))
+        case "C":
+          let c1 = (bx + num(), by + num()), c2 = (bx + num(), by + num()); cur = (bx + num(), by + num())
+          path.addCurve(to: pt(cur.0, cur.1), control1: pt(c1.0, c1.1), control2: pt(c2.0, c2.1))
+        case "Q":
+          let c = (bx + num(), by + num()); cur = (bx + num(), by + num())
+          path.addQuadCurve(to: pt(cur.0, cur.1), control: pt(c.0, c.1))
+        case "A":   // SVG arc: endpoint → centre form, then drawn as short segments
+          var rx = abs(num()), ry = abs(num()); let phi = num() * .pi / 180, large = num() != 0, sweep = num() != 0
+          let end = (bx + num(), by + num()), (x1, y1) = cur
+          let cs = cos(phi), sn = sin(phi), dx = (x1 - end.0) / 2, dy = (y1 - end.1) / 2
+          let xp = cs * dx + sn * dy, yp = -sn * dx + cs * dy
+          let lam = xp * xp / (rx * rx) + yp * yp / (ry * ry); if lam > 1 { rx *= lam.squareRoot(); ry *= lam.squareRoot() }
+          let num2 = rx * rx * ry * ry - rx * rx * yp * yp - ry * ry * xp * xp, den = rx * rx * yp * yp + ry * ry * xp * xp
+          let co = (large == sweep ? -1.0 : 1.0) * (max(0, num2) / den).squareRoot()
+          let cxp = co * rx * yp / ry, cyp = -co * ry * xp / rx
+          let cx = cs * cxp - sn * cyp + (x1 + end.0) / 2, cy = sn * cxp + cs * cyp + (y1 + end.1) / 2
+          let a1 = atan2((yp - cyp) / ry, (xp - cxp) / rx)
+          var da = atan2((-yp - cyp) / ry, (-xp - cxp) / rx) - a1
+          if sweep && da < 0 { da += 2 * .pi } else if !sweep && da > 0 { da -= 2 * .pi }
+          for i in 1...24 {
+            let a = a1 + da * Double(i) / 24, ex = rx * cos(a), ey = ry * sin(a)
+            path.addLine(to: pt(cs * ex - sn * ey + cx, sn * ex + cs * ey + cy))
+          }
+          cur = end
+        default: toks.removeFirst()
+        }
+      }
+    }
+    ctx.addPath(path); ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fillPath()
+  }
+  ctx.restoreGState()
   write(rotated(ctx.makeImage()!, quarterTurns: -toPortrait), .png); print(output.path); exit(0)
 }
 

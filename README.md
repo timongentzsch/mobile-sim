@@ -91,7 +91,7 @@ swift/<helper>/   simhid simweb simdev media throttle droidhid droidweb
 - iOS 27.2's inspector can't throttle, so `mobile ios network` shapes the dev server through a local proxy (`http://localhost:8900/`). Apple's Network Link Conditioner (Additional Tools for Xcode) throttles the whole Mac instead.
 - iOS `push` runs no service-worker code: iOS 27.2 lists no service workers to the inspector, and the simulator can't receive real Web Push. Test the handler on Android.
 - iOS native UI is found by OCR; Android has the accessibility tree.
-- Android screenshots get a plain phone body (emulator skins have no artwork); recordings stop after 180 s before Android 14.
+- Android screenshots get a plain phone body with the corners and display cutout the device reports (emulator skins have no artwork); recordings stop after 180 s before Android 14.
 - Built and tested with Xcode 27.2 (iOS 27.2 runtime) and an Android 16 emulator. Simulator internals change between Xcode releases.
 
 ## Credits

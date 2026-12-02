@@ -23,7 +23,7 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
 
 | Area | Commands |
 |---|---|
-| Device | `devices` · `boot NAME` (headless) · `size` · `shot [px]` (in a device frame: iOS its DeviceKit one, Android a plain body; `MOBILE_FRAME=0` bare) |
+| Device | `devices` · `boot NAME` (headless) · `size` · `shot [px]` (in a device frame: iOS its DeviceKit one, Android a plain body with its reported corners and display cutout; `MOBILE_FRAME=0` bare) |
 | Touch | `tap X Y [hold]` · `doubletap` · `swipe X1 Y1 X2 Y2 [sec] [hold]` · `pinch CX CY R1 R2 [sec]` · `rotate CX CY R DEG [sec]` · `twofinger X1 Y1 X2 Y2 [sec]` |
 | Scripted gesture | `gesture "down X Y [X2 Y2]; move X Y [X2 Y2] [sec]; hold SEC; run CMD; up"` — fingers stay down between steps; `run` executes a shell command mid-gesture, with `mobile` on PATH for this device (`run mobile ios shot 400`, `run mobile ios eval …`) |
 | System | `edge left\|right\|top\|bottom\|topright` (back/forward, notifications, home, Control Center) · `button NAME [hold]` · `buttons` (every name `button` takes) · `type TEXT` · `key CODE` |
@@ -61,5 +61,5 @@ description: Drive iOS simulators (Xcode DeviceHub) and Android emulators throug
 
 - iOS: `network` covers only the dev server behind the proxy (a different origin from the server's own port), not other hosts. `push` runs no service-worker code (iOS 27.2 lists no service workers to the inspector; no real Web Push in the simulator) — test the handler on Android.
 - iOS: a refused notification permission sticks until the web app is removed (`uninstall`, add again). Native UI is read by OCR (icons without text need coordinates). iPhone apps don't rotate upside down. Duo inner-screen shots are unframed; its orientation is read from an open page, else assumed landscape-right.
-- Android: screenshots get a plain phone body (no device artwork); recordings stop after 180 s before Android 14; localhost installs are Chrome shortcuts, not WebAPKs (share targets and app info differ); `clipboard` needs a Chrome page in front; a page needs Chrome's location permission before `location` reaches it.
+- Android: screenshots get a plain phone body (no device artwork; emulators report no corner radius, so a typical one is drawn); a display cutout can be simulated with `adb shell cmd overlay enable com.android.internal.display.cutout.emulation.hole` (or `corner`, `tall`, `double`, `waterfall`; `disable` to undo), and a web page sees it only as `env(safe-area-inset-*)` when installed full screen with `viewport-fit=cover` (0 in a Chrome tab); recordings stop after 180 s before Android 14; localhost installs are Chrome shortcuts, not WebAPKs (share targets and app info differ); `clipboard` needs a Chrome page in front; a page needs Chrome's location permission before `location` reaches it.
 - CPU/energy come from the Mac's CPU — compare runs on the same machine. iPhone Camera Control isn't simulated.
