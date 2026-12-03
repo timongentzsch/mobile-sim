@@ -226,8 +226,13 @@ cmd_push() {
 cmd_stats() { dev stats "$@"; }
 cmd_mem() {
   # The Mac's own tools read simulator processes without root; the process is picked inside the simulator.
-  local pid; pid=$(dev stats "${1:?mem MATCH [footprint|vmmap|heap]}" 0.05 | awk 'NR == 2 && $2 ~ /^[0-9]+$/ { print $2 }')
-  [[ -n "$pid" ]] || die "no process matching \"$1\" (try: stats)"
+  # Several can match (Safari: one WebContent per tab, and tabs come back after `kill`): a pid picks one.
+  local pid=${1:?mem MATCH|PID [footprint|vmmap|heap]} all
+  if [[ ! $pid =~ ^[0-9]+$ ]]; then
+    all=$(dev stats "$1" 0.05 | awk 'NR > 1 && $2 ~ /^[0-9]+$/ { print $2 }'); pid=${all%%$'\n'*}
+    [[ -n "$pid" ]] || die "no process matching \"$1\" (try: stats)"
+    [[ $all == "$pid" ]] || echo "$(wc -l <<< "$all" | tr -d ' ') match \"$1\", measuring the busiest ($pid); pass a pid from \`stats $1\` for another" >&2
+  fi
   case "${2:-footprint}" in
     footprint) footprint "$pid" 2>/dev/null | sed -n '2p;5,20p' ;;
     vmmap) vmmap --summary "$pid" 2>/dev/null | grep -v '^DYLD_SHARED_REGION' | sed -n '/^Physical footprint/,/^$/p;/^REGION TYPE/,/^TOTAL/p' | head -45 ;;

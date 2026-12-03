@@ -15,7 +15,7 @@
 # Web        pages · eval [-p M] JS · console [-p M] [sec] · reload · tapel [-p M] SELECTOR · perf [-p M] [sec] · frames [-p M] start [ms]|stop
 #            net [-p M] [sec] [reload] · sw [list|update|unregister] · reset-site · network offline|slow-3g|fast-3g|4g|online|stop [DEV_PORT]
 #            push-permission [APP] · push TITLE [BODY] [APP]
-# Stats      stats [MATCH] · mem MATCH|PACKAGE
+# Stats      stats [MATCH] · mem MATCH|PID|PACKAGE
 # Options    MOBILE_SHOW_TOUCHES=1 (touch indicators) · MOBILE_FRAME=0 (iOS: no device frame) · MOBILE_DISPLAY=N (iOS screen)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
