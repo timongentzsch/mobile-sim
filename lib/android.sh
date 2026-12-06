@@ -242,7 +242,8 @@ cmd_push_permission() {
     web eval "Notification.requestPermission(); 'asked'" >/dev/null
     tap_text Allow 6 exact >/dev/null; sleep 0.5; state=$(web eval "Notification.permission")
   fi
-  echo "notifications: $state"; [[ "$state" == granted ]]
+  echo "notifications: $state"
+  [[ "$state" == granted ]] || die "Chrome did not grant it (a site once blocked stays blocked: Chrome › Site settings › Notifications)"
 }
 cmd_push() {   # runs the service worker's push handler; event.data is {title, body}
   web push "{\"title\":\"$(json_escape "${1:?push TITLE [BODY]}")\",\"body\":\"$(json_escape "${2:-}")\"}"
