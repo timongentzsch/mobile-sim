@@ -39,6 +39,8 @@ json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 # command picks (the web helper's default -p); the other arguments go to ARGS.
 page_args() { ARGS=("$@"); if [[ "${1:-}" == -p ]]; then export MOBILE_PAGE="${2:?-p MATCH}"; ARGS=("${@:3}"); fi; }
 
+# Text in a screenshot by OCR, as screen_text prints it (pixels to points: $SCALE).
+ocr_text() { "$ROOT/bin/media" text "$1" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'; }
 # Text on screen -> centre of the first match ("x y"): exact (case-insensitive) first, then substring
 # unless $2 is "exact". Lines are "label<TAB>x y".
 find_text() {

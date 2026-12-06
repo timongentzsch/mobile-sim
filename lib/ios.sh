@@ -35,7 +35,8 @@ hid() {
 web() { "$ROOT/bin/simweb" "$@"; }
 dev() { xcrun simctl spawn "$MOBILE_DEVICE" "$ROOT/bin/simdev" "$@"; }
 framed() { [[ "${MOBILE_FRAME:-1}" == 1 && "$DISPLAY_ID" == 1 ]]; }   # frame artwork exists for the main display
-screenshot() { xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" $(framed && echo --mask=alpha) "$1" >/dev/null 2>&1; }
+# $2: another display than the live one, or the live one without the frame's corner mask.
+screenshot() { xcrun simctl io "$MOBILE_DEVICE" screenshot --display="${2:-$DISPLAY_ID}" $([[ -z "${2:-}" ]] && framed && echo --mask=alpha) "$1" >/dev/null 2>&1; }
 # The UI orientation an open page reports, as `orient` names it (empty: no page).
 page_orient() {
   case "$(web eval "screen.orientation.type" 2>/dev/null || true)" in
@@ -54,9 +55,8 @@ frame_shot() {
   framed && "$ROOT/bin/media" frame "$1" "$1" "$(hid chrome)" "$o" "$(hid scale)" >/dev/null || true
 }
 screen_text() {   # Vision OCR: iOS has no element tree for other apps
-  local f k; f=$(state_file ocr.png); k=$(hid scale)
-  xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" "$f" >/dev/null 2>&1
-  "$ROOT/bin/media" text "$f" | awk -F'\t' -v k="$k" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
+  local f; f=$(state_file ocr.png); SCALE=$(hid scale)
+  screenshot "$f" "$DISPLAY_ID"; ocr_text "$f"
 }
 
 # Device
@@ -116,12 +116,12 @@ cmd_hinge() {
   # (up to 6 s) until the outer screen shows the state the angle asks for (open past 90°: dark).
   local f w h o dark; f=$(state_file hinge.png)
   for _ in $(seq 12); do
-    sleep 0.5; xcrun simctl io "$MOBILE_DEVICE" screenshot --display=1 "$f" >/dev/null 2>&1
+    sleep 0.5; screenshot "$f" 1
     "$ROOT/bin/media" black "$f" && dark=1 || dark=0
     (( dark == ($(awk -v a="$1" 'BEGIN { print (a > 90) }')) )) && break
   done
   if (( dark )); then
-    xcrun simctl io "$MOBILE_DEVICE" screenshot --display=3 "$f" >/dev/null 2>&1; read -r w h <<< "$(img_size "$f")"
+    screenshot "$f" 3; read -r w h <<< "$(img_size "$f")"
     state_set screen "inner $(( (w < h ? w : h) / 3 ))x$(( (w < h ? h : w) / 3 ))"   # native panel in points (portrait)
     # Its UI orientation: an open page knows it; else the screenshot's shape (iOS 27.2 unfolds to landscape-secondary).
     o=$(page_orient); [[ -n "$o" ]] || { (( w > h )) && o=landscape-right || o=portrait; }

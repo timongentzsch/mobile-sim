@@ -44,10 +44,6 @@ frame_shot() {   # no artwork for emulator skins: a plain body, with the screen'
   [[ $d =~ cutoutSpec=\{([^\}]*) ]] && spec=${BASH_REMATCH[1]}
   "$ROOT/bin/media" bezel "$1" "$1" "$MOBILE_ORIENT" "${MOBILE_PANEL%x*}" "$SCALE" "$r" "$spec" >/dev/null || true
 }
-ocr_text() {
-  screenshot "$(state_file ocr.png)"
-  "$ROOT/bin/media" text "$(state_file ocr.png)" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
-}
 # The accessibility tree, one element per line; nothing when uiautomator can't dump it (it fails while the
 # screen animates). Read only after a dump that worked, never an earlier one left on the device.
 ui_dump() {
@@ -74,7 +70,7 @@ screen_text() {
   local xml lines; xml=$(ui_dump); lines=$(tree_text "$xml")
   if [[ -z "$lines" ]] || awk '/class="android.webkit.WebView"/ { w = 1; next }
       /(text|content-desc)="[^"]+"/ && /resource-id="" class="[^"]*" package="com\.android\.chrome"/ { p = 1 } END { exit !(w && !p) }' <<< "$xml"; then
-    lines=$(printf '%s\n%s\n' "$lines" "$(ocr_text)" | sed '/^$/d')
+    screenshot "$(state_file ocr.png)"; lines=$(printf '%s\n%s\n' "$lines" "$(ocr_text "$(state_file ocr.png)")" | sed '/^$/d')
   fi
   echo "$lines"
 }
