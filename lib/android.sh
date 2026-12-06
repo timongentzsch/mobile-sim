@@ -26,10 +26,11 @@ cdp_port() {
   [[ -n "$port" ]] && echo "$port" || adb forward tcp:0 localabstract:chrome_devtools_remote
 }
 # Which kind of Chrome activity is in front tells droidweb whether the page on screen is an installed web app.
-web() {
+webapp_in_front() {
   local top; top=$(ash dumpsys activity activities | awk '/topResumedActivity/ && !f { print; f = 1 }')
-  MOBILE_WEBAPP=$([[ "$top" == *webapps.* || "$top" == *WebApk* ]] && echo 1 || echo 0) MOBILE_CDP_PORT="$(cdp_port)" "$ROOT/bin/droidweb" "$@"
+  [[ "$top" == *webapps.* || "$top" == *WebApk* ]] && echo 1 || echo 0
 }
+web() { MOBILE_WEBAPP=$(webapp_in_front) MOBILE_CDP_PORT="$(cdp_port)" "$ROOT/bin/droidweb" "$@"; }
 screenshot() { adb exec-out screencap -p > "$1"; }
 frame_shot() {   # no artwork for emulator skins: a plain body, with the screen's corners and cutout as reported
   [[ "${MOBILE_FRAME:-1}" == 1 ]] || return 0
@@ -187,7 +188,7 @@ cmd_network() {   # held by a background DevTools session on the page and its se
   local profile pid; profile=$(network_profile "${1:-}"); pid=$(state_get network)
   if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi; state_rm network
   [[ "$profile" == online ]] && { echo online; return; }
-  MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" network $profile > "$(state_file network.log)" 2>&1 &
+  MOBILE_WEBAPP=$(webapp_in_front) MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" network $profile > "$(state_file network.log)" 2>&1 &
   state_set network "$!"
   # It prints the page and workers it holds once attached, or why it could not.
   for _ in $(seq 50); do [[ -s "$(state_file network.log)" ]] && break; sleep 0.2; done
