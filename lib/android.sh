@@ -221,23 +221,17 @@ cmd_uninstall() {   # a package (WebAPKs are org.chromium.webapk.*); Chrome's pl
 # Stats and video
 cmd_stats() { ash top -b -n 1 -o PID,%CPU,RES,NAME | awk -v m="${1:-}" 'NR <= 5 || (m != "" && index(tolower($0), tolower(m)))' | head -25; }
 cmd_mem() { ash dumpsys meminfo "${1:?mem PACKAGE}" | sed -n '/App Summary/,/TOTAL SWAP/p'; }
-cmd_record() {   # no time limit on Android 14+ (API 34); older versions stop after 180 s
-  local rec; rec=$(state_get rec)
-  case "${1:-}" in
-    start)
-      [[ -z "$rec" ]] || die "already recording"
-      local file="${2:-$(state_file "rec-$(date +%H%M%S).mp4")}"
-      [[ "${MOBILE_SHOW_TOUCHES:-}" == 1 ]] && ash settings put system show_touches 1   # Android's own touch dots
-      local limit=(); (( ${SDK_LEVEL:-0} >= 34 )) && limit=(--time-limit 0)
-      adb shell screenrecord --bit-rate 8000000 ${limit[@]+"${limit[@]}"} /sdcard/mobile-rec.mp4 >/dev/null 2>&1 &
-      state_set rec "$! $file"; sleep 0.8; echo "recording $file" ;;
-    stop)
-      [[ -n "$rec" ]] || die "not recording"
-      local pid="${rec%% *}" file="${rec#* }"; state_rm rec
-      ash pkill -INT screenrecord || true
-      for _ in $(seq 50); do ash pidof screenrecord >/dev/null || break; sleep 0.2; done   # the mp4 is finalised when it exits
-      adb pull /sdcard/mobile-rec.mp4 "$file" >/dev/null 2>&1 && ash rm -f /sdcard/mobile-rec.mp4
-      ash settings put system show_touches 0; echo "$file" ;;
-    *) die "record start [file.mp4] | record stop" ;;
-  esac
+# No time limit on Android 14+ (API 34); older versions stop after 180 s.
+record_begin() {
+  [[ "${MOBILE_SHOW_TOUCHES:-}" == 1 ]] && ash settings put system show_touches 1   # Android's own touch dots
+  local limit=(); (( ${SDK_LEVEL:-0} >= 34 )) && limit=(--time-limit 0)
+  adb shell screenrecord --bit-rate 8000000 ${limit[@]+"${limit[@]}"} /sdcard/mobile-rec.mp4 >/dev/null 2>&1 &
+  state_set rec "$! $1"
+  sleep 0.8   # screenrecord's encoder takes a moment to start: what happens before is not in the video
+}
+record_end() {   # $1: pid of the local adb that runs screenrecord (it exits with it), $2: file
+  ash pkill -INT screenrecord || true
+  wait_exit "$1" || die "screenrecord did not stop"   # the mp4 is finalised when it exits
+  adb pull /sdcard/mobile-rec.mp4 "$2" >/dev/null 2>&1 && ash rm -f /sdcard/mobile-rec.mp4
+  ash settings put system show_touches 0
 }

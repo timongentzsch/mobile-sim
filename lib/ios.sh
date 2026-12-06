@@ -321,24 +321,15 @@ cmd_mem() {
     *) die "mem MATCH [footprint|vmmap|heap]" ;;
   esac
 }
-cmd_record() {
-  local rec; rec=$(state_get rec)
-  case "${1:-}" in
-    start)
-      [[ -z "$rec" ]] || die "already recording (${rec#* })"
-      local file="${2:-$(state_file "rec-$(date +%H%M%S).mp4")}"; rm -f "${file%.*}.touches" "${file%.*}.start"
-      xcrun simctl io "$MOBILE_DEVICE" recordVideo --codec=h264 --display="$DISPLAY_ID" --force "$file" > "${file%.*}.log" 2>&1 &
-      state_set rec "$! $file"
-      # The first frame is captured when simctl says so: stamp that moment to align touch indicators.
-      for _ in $(seq 50); do grep -q "Recording started" "${file%.*}.log" 2>/dev/null && break; sleep 0.1; done
-      perl -MTime::HiRes=time -e 'printf "%.4f\n", time' > "${file%.*}.start"
-      echo "recording $file" ;;
-    stop)
-      [[ -n "$rec" ]] || die "not recording"
-      local pid="${rec%% *}" file="${rec#* }"; state_rm rec
-      kill -INT "$pid" 2>/dev/null || true
-      while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done   # until the file is finalised
-      rm -f "${file%.*}.log"; echo "$file" ;;
-    *) die "record start [file.mp4] | record stop" ;;
-  esac
+record_begin() {   # $1: file; touches are logged next to it (hid) while recording
+  local file="$1"; rm -f "${file%.*}.touches" "${file%.*}.start"
+  xcrun simctl io "$MOBILE_DEVICE" recordVideo --codec=h264 --display="$DISPLAY_ID" --force "$file" > "${file%.*}.log" 2>&1 &
+  state_set rec "$! $file"
+  # The first frame is captured when simctl says so: stamp that moment to align touch indicators.
+  for _ in $(seq 50); do grep -q "Recording started" "${file%.*}.log" 2>/dev/null && break; sleep 0.1; done
+  perl -MTime::HiRes=time -e 'printf "%.4f\n", time' > "${file%.*}.start"
+}
+record_end() {   # $1: recorder pid, $2: file
+  kill -INT "$1" 2>/dev/null || true; wait_exit "$1" || die "the recorder did not stop (pid $1)"
+  rm -f "${2%.*}.log"
 }

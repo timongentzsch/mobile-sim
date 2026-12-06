@@ -188,5 +188,21 @@ cmd_shot() {
   fi
   frame_shot "$out"; sips -Z "${1:-$SHOT_SIZE}" "$out" >/dev/null; echo "$out"
 }
+# A platform's record_begin FILE starts its recorder in the background and stores "PID FILE" as the rec state;
+# record_end PID FILE stops it and leaves FILE complete.
+cmd_record() {
+  local rec; rec=$(state_get rec)
+  case "${1:-}" in
+    start)
+      [[ -z "$rec" ]] || die "already recording (${rec#* })"
+      local file="${2:-$(state_file "rec-$(date +%H%M%S).mp4")}"
+      record_begin "$file"; echo "recording $file" ;;
+    stop)
+      [[ -n "$rec" ]] || die "not recording"
+      state_rm rec; record_end "${rec%% *}" "${rec#* }"; echo "${rec#* }" ;;
+    *) die "record start [FILE.mp4] | record stop" ;;
+  esac
+}
+wait_exit() { for _ in $(seq 100); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.2; done; return 1; }   # up to 20 s
 cmd_sheet() { "$ROOT/bin/media" sheet "${1:?sheet VIDEO [frames] [start] [end]}" "${1%.*}-sheet.png" "${@:2}"; }
 cmd_gif() { "$ROOT/bin/media" gif "${1:?gif VIDEO [fps] [width] [start] [end]}" "${1%.*}.gif" "${@:2}"; }
