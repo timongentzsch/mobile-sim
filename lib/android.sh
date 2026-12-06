@@ -126,13 +126,14 @@ cmd_kill() { ash am force-stop "${1:?kill PACKAGE}"; }
 cmd_apps() { ash pm list packages -3 | sed 's/^package://'; }
 cmd_openapp() {
   # Home Screen pages (shortcuts and installed web apps live there), then the app drawer.
+  # Each step waits for the launcher's page animation (about half a second) to end before reading the screen.
   local want="${1:?openapp LABEL}" w h hit; read -r w h <<< "$(screen_size)"
-  ash input keyevent KEYCODE_HOME; sleep 0.6; ash input keyevent KEYCODE_HOME; sleep 1
+  ash input keyevent KEYCODE_HOME; sleep 0.6; ash input keyevent KEYCODE_HOME; sleep 1   # out of any app, then page 1
   for _ in 1 2 3 4 5; do
     hit=$(screen_text | find_text "$want" exact); [[ -n "$hit" ]] && break
-    hid swipe $((w * 85 / 100)) $((h / 2)) $((w * 15 / 100)) $((h / 2)) 0.25; sleep 1
+    hid swipe $((w * 85 / 100)) $((h / 2)) $((w * 15 / 100)) $((h / 2)) 0.25; sleep 1   # next page: right to left across the middle
   done
-  if [[ -z "$hit" ]]; then
+  if [[ -z "$hit" ]]; then   # the app drawer: up from near the bottom (above the gesture bar)
     ash input keyevent KEYCODE_HOME; sleep 0.8; hid swipe $((w / 2)) $((h * 85 / 100)) $((w / 2)) $((h * 25 / 100)) 0.3; sleep 1
     hit=$(screen_text | find_text "$want" exact)
   fi
@@ -145,7 +146,7 @@ cmd_install_pwa() {
   # tapped only as native controls, so the page's own "Install" button never matches.
   local url="${1:?install-pwa URL}" webapks end
   webapks=$(ash pm list packages org.chromium.webapk | wc -l)
-  cmd_open "$url" >/dev/null; sleep 2
+  cmd_open "$url" >/dev/null; sleep 2   # Chrome's menu offers "Install app" only once it has read the manifest
   tap_text 8 "" "Customize and control Google Chrome" "More options" >/dev/null   # Chrome's menu button
   tap_text 5 exact "Install app" "Add to Home screen" >/dev/null
   tap_text 10 native Install Add >/dev/null
@@ -187,7 +188,10 @@ cmd_network() {   # held by a background DevTools session on the page and its se
   [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; state_rm network
   [[ "$profile" == online ]] && { echo online; return; }
   MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" network $profile > "$(state_file network.log)" 2>&1 &
-  state_set network "$!"; sleep 1.5; echo "$1: $(cat "$(state_file network.log)")"
+  state_set network "$!"
+  # It prints the page and workers it holds once attached, or why it could not.
+  for _ in $(seq 50); do [[ -s "$(state_file network.log)" ]] && break; sleep 0.2; done
+  echo "$1: $(cat "$(state_file network.log)")"
 }
 cmd_clipboard() {   # through the Chrome page in front (Android has no adb clipboard command)
   [[ $# -gt 0 ]] && { web clipboard "$1"; return; }

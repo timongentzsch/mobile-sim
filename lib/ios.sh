@@ -148,7 +148,7 @@ cmd_openapp() {
     hid swipe $((w * 70 / 100)) $((h / 2)) $((w * 10 / 100)) $((h / 2)) 0.25 >/dev/null; sleep 1.2   # inside the app area (Duo: status column at the right)
   done
   [[ -n "$hit" ]] || die "no Home Screen app labelled \"$want\" (just installed? SpringBoard can take a few seconds)"
-  read -r x y <<< "$hit"; hid tap "$x" $((y - 34)) >/dev/null && echo "opened $want"
+  read -r x y <<< "$hit"; hid tap "$x" $((y - 34)) >/dev/null && echo "opened $want"   # icon centres sit 34 pt above their labels
 }
 # Safari's own Add to Home Screen, a step at a time, each waiting for its sheet: page menu (left of the address
 # in the bottom toolbar, portrait) → Share → View More → Add to Home Screen → Add. Done when the new web clip
@@ -228,7 +228,8 @@ cmd_uninstall() {
   local want="${1:-}"; [[ -n "$want" ]] || die "uninstall BUNDLE_ID|WEBAPP_TITLE|URL"
   if cmd_apps | grep -qxF "$want"; then xcrun simctl uninstall "$MOBILE_DEVICE" "$want" && echo "uninstalled $want"; return; fi
   local clip; clip=$(web_clip "$want"); rm -rf "$clip"
-  xcrun simctl spawn "$MOBILE_DEVICE" launchctl kickstart -k user/foreground/com.apple.SpringBoard >/dev/null 2>&1; sleep 4
+  xcrun simctl spawn "$MOBILE_DEVICE" launchctl kickstart -k user/foreground/com.apple.SpringBoard >/dev/null 2>&1
+  sleep 4   # SpringBoard restarting: touches and app launches meanwhile go nowhere
   echo "uninstalled web app $(basename "$clip")"
 }
 
@@ -273,7 +274,8 @@ cmd_network() {   # iOS 27.2's inspector can't throttle, so a local proxy shapes
     [[ -n "${2:-}" ]] || die "network PROFILE DEV_PORT: the first call puts the dev server on DEV_PORT behind http://localhost:$THROTTLE_PORT/"
     build throttle
     nohup "$ROOT/bin/throttle" "$THROTTLE_PORT" "$2" "$STATE_DIR/throttle.mode" > "$STATE_DIR/throttle.log" 2>&1 &
-    pid=$!; sleep 0.3; kill -0 "$pid" 2>/dev/null || die "$(cat "$STATE_DIR/throttle.log")"; state_set throttle "$pid"
+    pid=$!; sleep 0.3   # a port in use ends the proxy at once
+    kill -0 "$pid" 2>/dev/null || die "$(cat "$STATE_DIR/throttle.log")"; state_set throttle "$pid"
   fi
   echo "$profile" > "$STATE_DIR/throttle.mode"
   echo "$1: http://localhost:$THROTTLE_PORT/ (page and service worker; the whole Mac: Network Link Conditioner)"
