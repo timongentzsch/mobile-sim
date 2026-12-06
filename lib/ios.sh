@@ -155,8 +155,8 @@ cmd_openapp() {
 # exists and SpringBoard shows it; prints its label for openapp.
 sheet_step() {   # $1 label, $2 row|exact|"", $3 what must show next ("": none), $4 its mode
   local m x y try; m=$([[ $2 == exact ]] && echo exact || true)
-  [[ -n "$3" ]] && wait_text 0 "${4:-}" "$3" >/dev/null && return 0   # already there (the previous tap went through late)
   for try in 1 2 3; do
+    [[ -n "$3" ]] && wait_text 0 "${4:-}" "$3" >/dev/null && return 0   # already there (a tap went through late)
     wait_text 6 "$m" "$1" >/dev/null || die "no \"$1\" on screen (try: text, shot)"
     sleep 0.6; read -r x y <<< "$(screen_text | find_text "$1" "$m")"   # where it stopped moving
     [[ -n "${y:-}" ]] || continue
