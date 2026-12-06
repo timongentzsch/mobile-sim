@@ -60,9 +60,9 @@ native_text() { tree_text "$(ui_dump)" native; }
 screen_text() {
   # The accessibility tree (final layout positions); OCR when it has nothing (e.g. drawn text, or no dump), and
   # added when a web view shows none of its page (Chrome fills it in lazily, often never in an installed app:
-  # just "Web View"): no text of Chrome's without a resource id (page content) besides the view itself.
+  # a placeholder labelled "Web View"): no text of Chrome's without a resource id (page content) besides the view.
   local xml lines; xml=$(ui_dump); lines=$(tree_text "$xml")
-  if [[ -z "$lines" ]] || awk '/class="android.webkit.WebView"/ { w = 1; next }
+  if [[ -z "$lines" ]] || awk '/class="android.webkit.WebView"|content-desc="Web View"/ { w = 1; next }
       /(text|content-desc)="[^"]+"/ && /resource-id="" class="[^"]*" package="com\.android\.chrome"/ { p = 1 } END { exit !(w && !p) }' <<< "$xml"; then
     screenshot "$(state_file ocr.png)"; lines=$(printf '%s\n%s\n' "$lines" "$(ocr_text "$(state_file ocr.png)")" | sed '/^$/d')
   fi
