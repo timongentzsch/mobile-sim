@@ -14,7 +14,6 @@ platform_init() {
     [[ -n "$list" ]] && die "several Android devices are connected: pick one with MOBILE_DEVICE=SERIAL"$'\n'"$list"
     die "no Android device (mobile android boot AVD)"; }
   build droidhid; build droidweb; build media
-  export MOBILE_CONSOLE="${MOBILE_DEVICE#emulator-}"
   # One round trip: screen size (an override line comes last and wins), density, rotation, SDK level.
   local px density rot orients=(portrait landscape-left pud landscape-right)
   read -r px density rot SDK_LEVEL <<< "$(ash 'wm size; wm density; dumpsys window displays | grep -o "mRotation=[0-3]"; getprop ro.build.version.sdk' |
@@ -23,7 +22,10 @@ platform_init() {
   export MOBILE_PANEL=$(awk -v s="$px" -v k="$SCALE" 'BEGIN { split(s, a, "x"); printf "%gx%g", a[1] / k, a[2] / k }')
   export MOBILE_ORIENT="${orients[${rot:-0}]}"
 }
-hid() { "$ROOT/bin/droidhid" "$@"; }
+hid() {   # touch goes through the emulator console (fingers stay down across steps); a real device has none
+  [[ "$MOBILE_DEVICE" == emulator-* ]] || die "touch needs an emulator: $MOBILE_DEVICE has no emulator console"
+  MOBILE_CONSOLE="${MOBILE_DEVICE#emulator-}" "$ROOT/bin/droidhid" "$@"
+}
 # Chrome's devtools socket, forwarded once per device to a local port.
 cdp_port() {
   local port; port=$("$ADB" forward --list | awk -v s="$MOBILE_DEVICE" '$1 == s && $3 == "localabstract:chrome_devtools_remote" { p = $2 } END { sub("tcp:", "", p); print p }')
