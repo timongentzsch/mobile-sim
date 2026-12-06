@@ -78,12 +78,18 @@ screen_size() { awk -v s="$MOBILE_PANEL" -v o="$MOBILE_ORIENT" 'BEGIN { split(s,
 # Device
 cmd_devices() { [[ -x "$ADB" ]] && "$ADB" devices -l | tail -n +2; echo "AVDs:"; "$SDK/emulator/emulator" -list-avds 2>/dev/null; }
 cmd_boot() {   # headless; quick boot from the default snapshot when there is one
-  local avd="${1:?boot AVD (see devices)}" port=5554
-  while "$ADB" devices | grep -q "^emulator-$port"; do port=$((port + 2)); done   # next free console port
-  nohup "$SDK/emulator/emulator" -avd "$avd" -port "$port" -no-window -no-audio -no-boot-anim -gpu host > "$STATE_DIR/emulator-$avd.log" 2>&1 &
-  "$ADB" -s "emulator-$port" wait-for-device
-  for _ in $(seq 120); do [[ "$("$ADB" -s "emulator-$port" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break; sleep 1; done
-  echo "booted $avd (emulator-$port)"
+  local avd="${1:?boot AVD (see devices)}" port=5554 pid log="$STATE_DIR/emulator-$1.log"
+  "$SDK/emulator/emulator" -list-avds 2>/dev/null | grep -xF "$avd" >/dev/null || die "no AVD named \"$avd\" (try: devices)"
+  while "$ADB" devices | grep "^emulator-$port" >/dev/null; do port=$((port + 2)); done   # next free console port
+  nohup "$SDK/emulator/emulator" -avd "$avd" -port "$port" -no-window -no-audio -no-boot-anim -gpu host > "$log" 2>&1 &
+  pid=$!
+  # Until Android says it finished booting (adb answers nothing before the device is up), at most 3 minutes.
+  for _ in $(seq 180); do
+    [[ "$("$ADB" -s "emulator-$port" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && { echo "booted $avd (emulator-$port)"; return; }
+    kill -0 "$pid" 2>/dev/null || die "the emulator stopped: $(tail -3 "$log")"
+    sleep 1
+  done
+  die "$avd did not finish booting in 3 minutes (log: $log)"
 }
 cmd_size() { echo "$(screen_size) $SCALE"; }
 
