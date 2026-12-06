@@ -46,12 +46,20 @@ ocr_text() {
   screenshot "$(state_file ocr.png)"
   "$ROOT/bin/media" text "$(state_file ocr.png)" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
 }
+# The accessibility tree, one element per line; nothing when uiautomator can't dump it (it fails while the
+# screen animates). Read only after a dump that worked, never an earlier one left on the device.
+ui_dump() {
+  for _ in 1 2 3; do
+    adb shell uiautomator dump /sdcard/mobile-ui.xml 2>/dev/null | grep "dumped to" >/dev/null && { ash cat /sdcard/mobile-ui.xml | tr '>' '\n'; return; }
+    sleep 0.4
+  done
+}
 screen_text() {
-  # The accessibility tree (final layout positions); OCR when it has nothing (e.g. drawn text), and added when a
-  # web view shows none of its page (Chrome fills it in lazily, often never in an installed app: just "Web View").
+  # The accessibility tree (final layout positions); OCR when it has nothing (e.g. drawn text, or no dump), and
+  # added when a web view shows none of its page (Chrome fills it in lazily, often never in an installed app:
+  # just "Web View").
   local lines xml
-  for _ in 1 2 3; do adb shell uiautomator dump /sdcard/mobile-ui.xml 2>/dev/null | grep -q "dumped to" && break; sleep 0.4; done   # fails while animating
-  xml=$(ash cat /sdcard/mobile-ui.xml | tr '>' '\n')
+  xml=$(ui_dump)
   lines=$(grep -v 'class="android.webkit.WebView"' <<< "$xml" | { grep -oE '(text|content-desc)="[^"]+"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' || true; } \
     | sed -E 's/^(text|content-desc)="([^"]*)".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\2 \3 \4 \5 \6/' \
     | sed -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' \
@@ -145,11 +153,11 @@ tap_first() {
 # of another app (the launcher), never page content (Chrome's, without ids), so a page's own "Install" button
 # can't match; waits up to $1 seconds.
 tap_native() {
-  local end=$((SECONDS + $1)) l b; shift
+  local end=$((SECONDS + $1)) l b xml; shift
   while (( SECONDS < end )); do
-    for _ in 1 2 3; do adb shell uiautomator dump /sdcard/mobile-ui.xml 2>/dev/null | grep -q "dumped to" && break; sleep 0.4; done
+    xml=$(ui_dump)
     for l in "$@"; do
-      b=$(ash cat /sdcard/mobile-ui.xml | tr '>' '\n' | grep -iF "text=\"$l\"" | grep -E 'resource-id="[^"]+"|package="[^"]+"' | grep -vE 'resource-id="" class="[^"]*" package="com\.android\.chrome"' \
+      b=$(grep -iF "text=\"$l\"" <<< "$xml" | grep -E 'resource-id="[^"]+"|package="[^"]+"' | grep -vE 'resource-id="" class="[^"]*" package="com\.android\.chrome"' \
         | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1 | grep -oE '[0-9]+' | tr '\n' ' ')
       if [[ -n "$b" ]]; then
         sleep "$TEXT_SETTLE"
