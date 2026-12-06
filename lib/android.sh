@@ -185,7 +185,7 @@ cmd_statusbar() {   # SystemUI demo mode
 cmd_reset_site() { web clear "$@"; }
 cmd_network() {   # held by a background DevTools session on the page and its service workers
   local profile pid; profile=$(network_profile "${1:-}"); pid=$(state_get network)
-  [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; state_rm network
+  if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi; state_rm network
   [[ "$profile" == online ]] && { echo online; return; }
   MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" network $profile > "$(state_file network.log)" 2>&1 &
   state_set network "$!"
