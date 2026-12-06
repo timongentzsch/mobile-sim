@@ -2,7 +2,7 @@
 // URLSessionWebSocketTask, no dependencies). The `mobile` front end forwards Chrome's devtools socket.
 //   pages · eval [-p MATCH] JS · console [-p MATCH] [sec] · reload · perf [-p MATCH] [sec]
 //   net [-p MATCH] [sec] [reload] · network PROFILE (held until killed) · push DATA · clear · clipboard [TEXT]
-// MATCH picks a page by URL or title substring; default: the visible tab. Port: MOBILE_CDP_PORT.
+// MATCH picks a page by URL or title substring (default: MOBILE_PAGE, else the visible tab). Port: MOBILE_CDP_PORT.
 import Foundation
 
 guard let cmd = args.first else { die("usage: droidweb pages|eval|console|reload|perf|net|network|push|clear|clipboard ...") }
@@ -113,7 +113,7 @@ func evalValue(_ c: CDP, _ js: String) -> Any? {
 var page = pages[0], cdp: CDP
 if pages.count > 1 {
   // All tabs asked at once, both questions in one round trip (old tabs are frozen and never answer).
-  let want = ProcessInfo.processInfo.environment["MOBILE_WEBAPP"].map { $0 == "1" }
+  let want = env["MOBILE_WEBAPP"].map { $0 == "1" }
   let conns = pages.map { CDP($0.ws) }
   var states = [[Any]?](repeating: nil, count: pages.count)
   let lock = NSLock()

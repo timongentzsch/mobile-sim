@@ -214,7 +214,7 @@ if mode == "frame" {
 // Touch log for this recording: (epoch, phase, points, screen size in points).
 struct Touch { let t: Double; let phase: Int; let points: [CGPoint]; let screen: CGSize }
 var touches: [Touch] = [], videoStart = 0.0
-if ProcessInfo.processInfo.environment["MOBILE_SHOW_TOUCHES"] == "1" {
+if env["MOBILE_SHOW_TOUCHES"] == "1" {
   let base = input.deletingPathExtension().path
   videoStart = Double((try? String(contentsOfFile: base + ".start", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
   for line in ((try? String(contentsOfFile: base + ".touches", encoding: .utf8)) ?? "").split(separator: "\n") {
@@ -228,7 +228,7 @@ if ProcessInfo.processInfo.environment["MOBILE_SHOW_TOUCHES"] == "1" {
   if videoStart == 0 { touches = [] }
   // Dots show where the finger really was at each frame's time; content that trails them is the app's
   // input-to-pixel latency. MOBILE_TOUCH_OFFSET (seconds) shifts the dots if a setup needs re-aligning.
-  videoStart += Double(ProcessInfo.processInfo.environment["MOBILE_TOUCH_OFFSET"] ?? "") ?? 0
+  videoStart += Double(env["MOBILE_TOUCH_OFFSET"] ?? "") ?? 0
 }
 // Fingers down at video time t (a just-released contact stays visible, faded, for 0.12 s).
 func fingersAt(_ t: Double) -> (Touch, Bool)? {

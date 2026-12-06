@@ -6,10 +6,10 @@
 // appium/appium-remote-debugger (lib/rpc).
 //
 //   pages · eval [-p MATCH] JS · console [-p MATCH] [sec] · perf [-p MATCH] [sec] · reload · net [-p MATCH] [sec] [reload] · clearcookies
-// MATCH picks a page by URL or title substring; default: the page on screen. Device: MOBILE_DEVICE (UDID).
+// MATCH picks a page by URL or title substring (default: MOBILE_PAGE, else the page on screen). Device: MOBILE_DEVICE (UDID).
 import Foundation
 
-guard let cmd = args.first, let udid = env["MOBILE_DEVICE"] else { die("usage: MOBILE_DEVICE=UDID simweb pages|eval|console|perf|reload|net ...") }
+guard let cmd = args.first, let udid = env["MOBILE_DEVICE"] else { die("usage: MOBILE_DEVICE=UDID simweb pages|eval|console|perf|reload|net|clearcookies ...") }
 let (match, params) = pageArguments()
 
 // MARK: socket
@@ -63,7 +63,6 @@ func addListing(_ arg: [String: Any]) {
   let app = arg["WIRApplicationIdentifierKey"] as? String ?? ""
   pages.removeAll { $0.app == app }
   for (_, p) in arg["WIRListingKey"] as? [String: [String: Any]] ?? [:] {
-    // Pages only (WIRTypeWebPage, …); iOS 27.2 lists no service workers.
     let t = p["WIRTypeKey"] as? String ?? ""
     // Pages, and service workers where the runtime lists them (iOS 27.2 doesn't); nothing else.
     let worker = t.contains("ServiceWorker")

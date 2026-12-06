@@ -8,10 +8,7 @@ let screen = Screen(panelW: panel.0, panelH: panel.1, orientation: env["MOBILE_O
 
 // MARK: console connection
 guard let port = env["MOBILE_CONSOLE"].flatMap(UInt16.init) else { die("MOBILE_CONSOLE not set (run through mobile)") }
-let fd = socket(AF_INET, SOCK_STREAM, 0)
-var addr = sockaddr_in(); addr.sin_family = sa_family_t(AF_INET); addr.sin_port = port.bigEndian; addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-guard withUnsafePointer(to: &addr, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }) == 0
-else { die("no emulator console on port \(port)") }
+guard let fd = connectLocal(port) else { die("no emulator console on port \(port)") }
 var buffer: [UInt8] = []
 /// Reads to the next line starting with OK or KO (bytes, not String: "\r\n" is a single Character).
 func reply() -> String {
