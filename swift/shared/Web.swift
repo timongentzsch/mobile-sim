@@ -1,6 +1,14 @@
 // Shared by the Safari (simweb) and Chrome (droidweb) inspector clients.
 import Foundation
 
+/// The command's page choice and its other arguments: "-p MATCH" (URL or title part) anywhere after the command,
+/// else MOBILE_PAGE (`mobile` sets it from its own -p for commands that make several calls); nil: the page on screen.
+func pageArguments() -> (match: String?, params: [String]) {
+  var params = Array(args.dropFirst()), match = env["MOBILE_PAGE"].flatMap { $0.isEmpty ? nil : $0 }
+  if let i = params.firstIndex(of: "-p"), i + 1 < params.count { match = params[i + 1]; params.removeSubrange(i...(i + 1)) }
+  return (match, params)
+}
+
 /// A remote object (Runtime.RemoteObject, same shape in WebKit and Chrome) as text.
 func describe(_ v: [String: Any]?) -> String {
   guard let v else { return "undefined" }

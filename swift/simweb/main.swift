@@ -10,9 +10,7 @@
 import Foundation
 
 guard let cmd = args.first, let udid = env["MOBILE_DEVICE"] else { die("usage: MOBILE_DEVICE=UDID simweb pages|eval|console|perf|reload|net ...") }
-var params = Array(args.dropFirst())
-var match: String?
-if let i = params.firstIndex(of: "-p"), i + 1 < params.count { match = params[i + 1]; params.removeSubrange(i...(i + 1)) }
+let (match, params) = pageArguments()
 
 // MARK: socket
 func socketPath() -> String {

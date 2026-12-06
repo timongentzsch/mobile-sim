@@ -6,9 +6,7 @@
 import Foundation
 
 guard let cmd = args.first else { die("usage: droidweb pages|eval|console|reload|perf|net|network|push|clear|clipboard ...") }
-var params = Array(args.dropFirst())
-var match: String?
-if let i = params.firstIndex(of: "-p"), i + 1 < params.count { match = params[i + 1]; params.removeSubrange(i...(i + 1)) }
+let (match, params) = pageArguments()
 guard let port = env["MOBILE_CDP_PORT"] else { die("MOBILE_CDP_PORT not set (run through mobile)") }
 
 // MARK: targets (HTTP /json)

@@ -35,8 +35,9 @@ build() {
 
 img_size() { sips -g pixelWidth -g pixelHeight "$1" | awk '/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { print w, h }'; }
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
-# Splits an optional leading "-p MATCH" into PAGE_ARGS (for web commands); the rest stays in ARGS.
-page_args() { PAGE_ARGS=(); ARGS=("$@"); if [[ "${1:-}" == -p ]]; then PAGE_ARGS=(-p "$2"); ARGS=("${@:3}"); fi; }
+# Web commands: an optional leading "-p MATCH" becomes MOBILE_PAGE, the page every later `web` call of this
+# command picks (the web helper's default -p); the other arguments go to ARGS.
+page_args() { ARGS=("$@"); if [[ "${1:-}" == -p ]]; then export MOBILE_PAGE="${2:?-p MATCH}"; ARGS=("${@:3}"); fi; }
 
 # Text on screen -> centre of the first match ("x y"): exact (case-insensitive) first, then substring
 # unless $2 is "exact". Lines are "label<TAB>x y".
@@ -97,19 +98,19 @@ JS_FRAMES_STOP="window.__mobileFrames ? (() => { const r = __mobileFrames.stop()
 for c in tap doubletap swipe pinch rotate twofinger edge; do eval "cmd_$c() { hid $c \"\$@\"; }"; done
 cmd_gesture() { export PATH="$ROOT:$PATH"; hid gesture "$@"; }   # `run` steps can call `mobile` (this device: MOBILE_DEVICE)
 for c in pages eval console reload net; do eval "cmd_$c() { web $c \"\$@\"; }"; done
-cmd_perf() { page_args "$@"; web perf ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "${ARGS[@]}"; web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$JS_PAGE_TIMING"; }
+cmd_perf() { web perf "$@"; page_args "$@"; web eval "$JS_PAGE_TIMING"; }
 cmd_frames() {
   page_args "$@"; local act="${ARGS[0]:-}" ms="${ARGS[1]:-40}"
   case "$act" in
-    start) [[ "$ms" =~ ^[0-9]+$ ]] || die "frames [-p MATCH] start [MS]"; web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$(js_frames_start "$ms")" ;;
-    stop) web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$JS_FRAMES_STOP" ;;
+    start) [[ "$ms" =~ ^[0-9]+$ ]] || die "frames [-p MATCH] start [MS]"; web eval "$(js_frames_start "$ms")" ;;
+    stop) web eval "$JS_FRAMES_STOP" ;;
     *) die "frames [-p MATCH] start [MS] | stop" ;;
   esac
 }
 cmd_sw() {
   page_args "$@"; local act="${ARGS[0]:-list}"
   [[ "$act" =~ ^(list|update|unregister)$ ]] || die "sw [-p MATCH] [list|update|unregister]"
-  web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$(js_service_workers "$act")"
+  web eval "$(js_service_workers "$act")"
 }
 cmd_tapel() {
   # A real touch at the element's centre. Browser toolbars move the page on screen, so each tap checks itself:
@@ -119,7 +120,7 @@ cmd_tapel() {
   sel=$(json_escape "${ARGS[0]:?tapel [-p MATCH] SELECTOR}")
   read -r ox oy <<< "$(state_get origin "0 0")"
   for attempt in 1 2 3; do
-    xy=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "(() => { const e = document.querySelector(\"$sel\"); if (!e) return 'none';
+    xy=$(web eval "(() => { const e = document.querySelector(\"$sel\"); if (!e) return 'none';
       if ($attempt == 1) e.scrollIntoView({block: 'center'});
       const r = e.getBoundingClientRect(), v = visualViewport, opts = {capture: true, passive: false};
       const types = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click'];
@@ -137,7 +138,7 @@ cmd_tapel() {
     hid tap "$tx" "$ty"
     # Waits for the touch to arrive (the simulator can take longer than a fixed pause: a late tap
     # read as a miss, was retried elsewhere, and the first one then hit the element anyway).
-    hit=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "for (let i = 0; i < 50 && !window.__mobileHit; i++) await new Promise(r => setTimeout(r, 20));
+    hit=$(web eval "for (let i = 0; i < 50 && !window.__mobileHit; i++) await new Promise(r => setTimeout(r, 20));
       const h = window.__mobileHit; delete window.__mobileHit; window.__mobileDone?.(); return h ? h.map(Math.round).join(' ') : 'none'")
     if [[ "$hit" == none ]]; then ox=0; oy=0; continue; fi   # landed on browser chrome: retry from no offset
     read -r ok hx hy <<< "$hit"; ox=$((tx - hx)); oy=$((ty - hy)); state_set origin "$ox $oy"

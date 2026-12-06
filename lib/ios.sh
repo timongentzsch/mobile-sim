@@ -264,13 +264,13 @@ cmd_statusbar() {
 cmd_reset_site() {
   # Everything a PWA keeps for this origin, then a reload, so the next load is a first visit.
   page_args "$@"
-  web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "(async () => { const done = [];
+  web eval "(async () => { const done = [];
     if (self.caches) { const k = await caches.keys(); await Promise.all(k.map(n => caches.delete(n))); done.push(k.length + ' caches') }
     if (indexedDB.databases) { const d = await indexedDB.databases(); d.forEach(x => indexedDB.deleteDatabase(x.name)); done.push(d.length + ' databases') }
     done.push(localStorage.length + sessionStorage.length + ' storage keys'); localStorage.clear(); sessionStorage.clear();
     if (navigator.serviceWorker) { const r = await navigator.serviceWorker.getRegistrations(); await Promise.all(r.map(x => x.unregister())); done.push(r.length + ' service workers') }
     setTimeout(() => location.reload(), 2000); return 'cleared ' + done.join(', ') + ', cookies' })()"
-  web clearcookies ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} >/dev/null   # HttpOnly cookies too (page JavaScript can't reach those)
+  web clearcookies >/dev/null   # HttpOnly cookies too (page JavaScript can't reach those)
 }
 cmd_network() {   # iOS 27.2's inspector can't throttle, so a local proxy shapes the dev server: the page is opened through it
   local pid; pid=$(state_get throttle)
