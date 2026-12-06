@@ -1,6 +1,9 @@
 # iOS simulator (Xcode DeviceHub). Platform contract: see common.sh. Needs only Xcode.
 
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"   # the Xcode in use (simhid loads its CoreSimulator)
+THROTTLE_PORT=8900     # `network`: the throttled origin, http://localhost:8900/
+JS_STANDALONE="matchMedia('(display-mode: standalone)').matches"
+img_size() { sips -g pixelWidth -g pixelHeight "$1" | awk '/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { print w, h }'; }
 
 platform_init() {
   use_device "$(booted_ios)" "no booted iOS simulator (mobile ios boot \"iPhone 18 Pro Max\")"

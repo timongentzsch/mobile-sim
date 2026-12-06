@@ -12,7 +12,6 @@ SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 ADB="$SDK/platform-tools/adb"; [[ -x "$ADB" ]] || ADB=$(command -v adb || true)
 SHOT_SIZE=700          # default longest side of `shot`
 TEXT_SETTLE=0.3        # seconds between the two reads that must agree before tapping text
-THROTTLE_PORT=8900     # iOS `network`: the throttled origin, http://localhost:8900/
 
 die() { echo "mobile: $*" >&2; exit 1; }
 
@@ -48,7 +47,6 @@ build() {
   done
 }
 
-img_size() { sips -g pixelWidth -g pixelHeight "$1" | awk '/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { print w, h }'; }
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 # Web commands: an optional leading "-p MATCH" becomes MOBILE_PAGE, the page every later `web` call of this
 # command picks (the web helper's default -p); the other arguments go to ARGS.
@@ -115,7 +113,6 @@ JS_PAGE_TIMING="(() => { const n = performance.getEntriesByType('navigation')[0]
   return 'page (ms) ' + JSON.stringify({ttfb: Math.round(n.responseStart || 0), domContentLoaded: Math.round(n.domContentLoadedEventEnd || 0),
     load: Math.round(n.loadEventEnd || 0), fcp: fcp ? Math.round(fcp.startTime) : null, resources: r.length,
     transferKB: Math.round(r.reduce((s, e) => s + (e.transferSize || 0), 0) / 1024), domNodes: document.getElementsByTagName('*').length}) })()"
-JS_STANDALONE="matchMedia('(display-mode: standalone)').matches"
 # `frames`: a jank timeline from requestAnimationFrame — frames longer than $1 ms with their start time, touches
 # and in-page route changes. Kept in the page until `frames stop` (a reload ends it).
 js_frames_start() {
