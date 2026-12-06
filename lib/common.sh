@@ -9,6 +9,7 @@
 
 STATE_DIR="${TMPDIR:-/tmp}/mobile-sim"; mkdir -p "$STATE_DIR" "$ROOT/bin"   # bin/ is not in git: helpers are built on first use
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+ADB="$SDK/platform-tools/adb"; [[ -x "$ADB" ]] || ADB=$(command -v adb || true)
 SHOT_SIZE=700          # default longest side of `shot`
 TEXT_SETTLE=0.3        # seconds between the two reads that must agree before tapping text
 THROTTLE_PORT=8900     # iOS `network`: the throttled origin, http://localhost:8900/
@@ -20,6 +21,20 @@ state_file() { echo "$STATE_DIR/$MOBILE_DEVICE.$1"; }
 state_get() { cat "$(state_file "$1")" 2>/dev/null || echo "${2:-}"; }
 state_set() { echo "$2" > "$(state_file "$1")"; }
 state_rm() { rm -f "$(state_file "$1")"; }
+
+# What is running, one device per line, its id first: booted simulators ("UDID  name"), connected Android devices.
+booted_ios() { xcrun simctl list devices booted 2>/dev/null | sed -nE 's/^ *(.*) \(([0-9A-F-]{36})\) \(Booted\).*/\2  \1/p'; }
+android_devices() { if [[ -n "$ADB" ]]; then "$ADB" devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print $1 }'; fi; }
+# MOBILE_DEVICE, else the only device of the list in $1 ($2: what to say when there is none). With several it
+# stops and lists them: another session may be driving one.
+use_device() {
+  if [[ -z "${MOBILE_DEVICE:-}" ]]; then
+    [[ -n "$1" ]] || die "$2"
+    [[ "$1" != *$'\n'* ]] || die "several devices are running: pick one with MOBILE_DEVICE=ID"$'\n'"$(sed 's/^/  /' <<< "$1")"
+    MOBILE_DEVICE="${1%% *}"
+  fi
+  export MOBILE_DEVICE
+}
 
 # Builds bin/NAME from swift/shared/*.swift + swift/NAME/ when missing or older than its sources.
 build() {

@@ -21,15 +21,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 source "$ROOT/lib/common.sh"
 
-running_ios() { xcrun simctl list devices booted 2>/dev/null | grep -q Booted; }
-running_android() { [[ -x "$SDK/platform-tools/adb" ]] && "$SDK/platform-tools/adb" devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { f = 1 } END { exit !f }'; }
-
 platform="${MOBILE_PLATFORM:-}"
 case "${1:-}" in ios|android) platform="$1"; shift ;; esac
 cmd="${1:-help}"; shift || true
 if [[ "$cmd" == help || "$cmd" == -h ]]; then sed -n '2,/^set /p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit; fi
 if [[ -z "$platform" ]]; then
-  ios=0; android=0; running_ios && ios=1; running_android && android=1
+  ios=0; android=0; [[ -n "$(booted_ios)" ]] && ios=1; [[ -n "$(android_devices)" ]] && android=1
   (( ios + android == 1 )) || die "$( (( ios + android )) && echo "both platforms are running" || echo "nothing is running"): say which — mobile ios|android $cmd …"
   (( ios )) && platform=ios || platform=android
 fi

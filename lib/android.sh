@@ -1,18 +1,12 @@
 # Android emulator or device. Platform contract: see common.sh. Needs the Android SDK (adb, emulator) and Xcode's swiftc.
 # Points are dp (= CSS px in Chrome): screenshot pixels / scale (density / 160).
 
-ADB="$SDK/platform-tools/adb"; [[ -x "$ADB" ]] || ADB=$(command -v adb || true)
 adb() { "$ADB" -s "$MOBILE_DEVICE" "$@"; }
 ash() { adb shell "$@" | tr -d '\r'; }   # device shell, without the CRs adb adds
-# The connected device; several (another session may be driving one): none, the caller lists them.
-first_device() { "$ADB" devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { n++; d = $1 } END { if (n == 1) print d }'; }
 
 platform_init() {
-  [[ -x "$ADB" ]] || die "no adb (Android SDK platform-tools)"
-  export MOBILE_DEVICE="${MOBILE_DEVICE:-$(first_device)}"
-  [[ -n "$MOBILE_DEVICE" ]] || { local list; list=$("$ADB" devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print "  " $1 }')
-    [[ -n "$list" ]] && die "several Android devices are connected: pick one with MOBILE_DEVICE=SERIAL"$'\n'"$list"
-    die "no Android device (mobile android boot AVD)"; }
+  [[ -n "$ADB" ]] || die "no adb (Android SDK platform-tools)"
+  use_device "$(android_devices)" "no Android device (mobile android boot AVD)"
   build droidhid; build droidweb; build media
   # One round trip: screen size (an override line comes last and wins), density, rotation, SDK level.
   local px density rot orients=(portrait landscape-left pud landscape-right)
@@ -77,7 +71,7 @@ screen_text() {
 screen_size() { awk -v s="$MOBILE_PANEL" -v o="$MOBILE_ORIENT" 'BEGIN { split(s, a, "x"); w = a[1]; h = a[2]; if (o ~ /^landscape/) { t = w; w = h; h = t } printf "%d %d\n", w, h }'; }
 
 # Device
-cmd_devices() { [[ -x "$ADB" ]] && "$ADB" devices -l | tail -n +2; echo "AVDs:"; "$SDK/emulator/emulator" -list-avds 2>/dev/null; }
+cmd_devices() { [[ -n "$ADB" ]] && "$ADB" devices -l | tail -n +2; echo "AVDs:"; "$SDK/emulator/emulator" -list-avds 2>/dev/null; }
 cmd_boot() {   # headless; quick boot from the default snapshot when there is one
   local avd="${1:?boot AVD (see devices)}" port=5554 pid log="$STATE_DIR/emulator-$1.log"
   "$SDK/emulator/emulator" -list-avds 2>/dev/null | grep -xF "$avd" >/dev/null || die "no AVD named \"$avd\" (try: devices)"

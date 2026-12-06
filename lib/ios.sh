@@ -2,14 +2,8 @@
 
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"   # the Xcode in use (simhid loads its CoreSimulator)
 
-# The booted simulator; several booted (another session may be driving one): none, the caller lists them.
-booted_udid() { xcrun simctl list devices booted | awk 'match($0, /[0-9A-F-]{36}/) { n++; u = substr($0, RSTART, RLENGTH) } END { if (n == 1) print u }'; }
-
 platform_init() {
-  export MOBILE_DEVICE="${MOBILE_DEVICE:-$(booted_udid)}"
-  [[ -n "$MOBILE_DEVICE" ]] || { local list; list=$(xcrun simctl list devices booted | grep -E '[0-9A-F-]{36}' | sed 's/^ */  /')
-    [[ -n "$list" ]] && die "several simulators are booted: pick one with MOBILE_DEVICE=UDID"$'\n'"$list"
-    die "no booted iOS simulator (mobile ios boot \"iPhone 18 Pro Max\")"; }
+  use_device "$(booted_ios)" "no booted iOS simulator (mobile ios boot \"iPhone 18 Pro Max\")"
   build simhid; build simweb; build media; build_simdev
   # iPhone Duo: on the inner screen (after `hinge`), touches go to its digitizer (target 3) in its own
   # coordinates and screenshots/recordings default to display 3.
