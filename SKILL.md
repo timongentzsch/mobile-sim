@@ -32,7 +32,7 @@ license: MIT
 | Stats | `stats [MATCH]` (per process) · `mem MATCH\|PID [footprint\|vmmap\|heap]` (iOS: the busiest match unless a pid is given) · `mem PACKAGE` (Android: meminfo) |
 | Video | `record start [FILE]` · `record stop` · `sheet VIDEO [frames] [start] [end]` (one labelled grid image) · `gif VIDEO [fps] [width] [start] [end]` |
 
-`-p M` picks a page by URL or title; default: the page on screen (iOS, right after `openapp`: it waits up to 5 s for the app's page to load rather than take a Safari tab behind it; Android: wait for the app's page yourself, e.g. `sleep 2`). `MOBILE_SHOW_TOUCHES=1`: touch indicators (iOS draws dots on sheets/GIFs and on `shot` inside `gesture … run`; Android shows its own dots in recordings).
+`-p M` picks a page by URL or title; default: the page on screen (iOS, right after `openapp`: it waits up to 5 s for the app's page to load rather than take a Safari tab behind it; Android tells an installed app's page from Chrome tabs by the activity in front). `MOBILE_SHOW_TOUCHES=1`: touch indicators (iOS draws dots on sheets/GIFs and on `shot` inside `gesture … run`; Android shows its own dots in recordings).
 
 ## Working efficiently
 
@@ -45,7 +45,7 @@ license: MIT
 1. Serve locally. `open http://localhost:PORT/` works on both (Android sets up `adb reverse`): a secure context, so service workers work.
 2. Install once with `install-pwa URL`, which goes through the browser's own install flow and waits for each sheet.
    - iOS (portrait, ~45 s): Safari's page menu → Share → View More → Add to Home Screen → Add; prints the label for `openapp`. `webapps` lists installed web apps.
-   - Android (~20 s): Chrome first asks Google's server for a WebAPK; for localhost it refuses and adds a shortcut, which the launcher asks to confirm. Without internet that attempt takes up to 60 s first; `install-pwa` gives up 90 s after Chrome's Install. A manifest Chrome doesn't find installable (e.g. no icon of 144 px or more) gives a plain bookmark that opens in a Chrome tab, not standalone. In the installed app `text` / `taptext` read the page by OCR when Chrome shows only a bare "Web View" to accessibility.
+   - Android (~25 s): Chrome first asks Google's server for a WebAPK; for localhost it refuses and adds a shortcut, which the launcher asks to confirm. Without internet that attempt takes up to 60 s first; `install-pwa` gives up 90 s after Chrome's Install. A manifest Chrome doesn't find installable (e.g. no icon of 144 px or more) gives a plain bookmark that opens in a Chrome tab, not standalone. In the installed app `text` / `taptext` read the page by OCR when Chrome shows only a bare "Web View" to accessibility.
    Then `openapp NAME` (Android: the manifest's `short_name`); `eval "matchMedia('(display-mode: standalone)').matches"` is true.
 3. `push-permission` once; then edit → `reload` → `eval` / `tapel` / `gesture` / `console 3` / `perf 3` / `frames start`…`stop` / `net reload` / `orient`.
 4. Offline and slow networks: `network offline` (or `slow-3g`) / `net reload` / `network online`. Android emulates it in Chrome for the page and its service workers. iOS 27.2's inspector can't, so a local proxy shapes the dev server: `mobile ios network slow-3g 8080`, then `open http://localhost:8900/` (one origin for all profiles; offline refuses connections). To throttle the whole Mac instead, use Apple's Network Link Conditioner (Additional Tools for Xcode). `reset-site` returns to a first visit.
