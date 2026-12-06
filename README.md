@@ -24,7 +24,7 @@ It was made for PWA development: touch the app like a person would, read and run
 | Settings, apps | dark mode, text size, contrast, locale, location, clean status bar, clipboard, native app install | same |
 | Stats | CPU, memory, energy per process; footprint/vmmap/heap | top, meminfo |
 
-Coordinates are **points** on both platforms (iOS points, Android dp) — the same units as CSS pixels in the page, so `getBoundingClientRect`, on-screen text positions and `tap` agree. The full command reference is in [SKILL.md](SKILL.md), or run `mobile help`.
+How to use it — platform and device choice, coordinates (points, the same as CSS pixels), every command, the PWA loop and each platform's limits — is in [SKILL.md](SKILL.md), the file the agent reads; `mobile help` lists the commands.
 
 ## Requirements
 
@@ -34,7 +34,7 @@ Coordinates are **points** on both platforms (iOS points, Android dp) — the sa
   ```sh
   curl -fsSL https://dl.google.com/android/cli/latest/darwin_arm64/android -o ~/.local/bin/android && chmod +x ~/.local/bin/android
   android --no-metrics sdk install emulator platform-tools system-images/android-36/google_apis_playstore/arm64-v8a
-  android --no-metrics emulator create medium_phone
+  android --no-metrics emulator create medium_phone    # or foldable_1_1
   ```
 
 Nothing else is installed: the helpers are small Swift programs compiled on first use, using only system frameworks.
@@ -69,7 +69,7 @@ mobile sheet /path/to/recording.mp4            # one image of 12 labelled frames
 mobile perf 3                                  # while something animates
 ```
 
-With both platforms running, name one: `mobile ios …` / `mobile android …`, or set `MOBILE_PLATFORM`. `MOBILE_DEVICE` picks a device by UDID or adb serial.
+With both platforms running, name one: `mobile ios …` / `mobile android …` (more in [SKILL.md](SKILL.md)).
 
 ## How it works
 
@@ -79,20 +79,25 @@ With both platforms running, name one: `mobile ios …` / `mobile android …`, 
 - One gesture engine and orientation mapping (`swift/shared/`) serves both platforms; each helper only adds its transport.
 
 ```
-mobile            entry point: platform choice, dispatch
+mobile            entry point: platform choice, dispatch, `mobile help`
 lib/common.sh     constants, state, build, shared JavaScript and commands
 lib/ios.sh        iOS commands          lib/android.sh   Android commands
-swift/shared/     gesture engine, orientation, inspector output
-swift/<helper>/   simhid simweb simdev media throttle droidhid droidweb
+swift/shared/     gesture engine and orientation mapping, inspector values, page choice, request log, frame summary
+swift/<helper>/   simhid    iOS input over XPC to dtuhidd
+                  simweb    Safari inspector over webinspectord
+                  simdev    runs inside the iOS simulator: hinge, display swap, stats
+                  media     video, OCR, frames, images
+                  throttle  iOS network proxy
+                  droidhid  Android touch through the emulator console
+                  droidweb  Chrome DevTools
+bin/              built helpers (not in git; rebuilt when a source is newer)
 ```
+
+State lives in `$TMPDIR/mobile-sim/`, per device (`<device>.shot.png`, `<device>.rec`, …), so sessions on different devices don't overwrite each other.
 
 ## Limits
 
-- iOS 27.2's inspector can't throttle, so `mobile ios network` shapes the dev server through a local proxy (`http://localhost:8900/`). Apple's Network Link Conditioner (Additional Tools for Xcode) throttles the whole Mac instead.
-- iOS `push` runs no service-worker code: iOS 27.2 lists no service workers to the inspector, and the simulator can't receive real Web Push. Test the handler on Android.
-- iOS native UI is found by OCR; Android has the accessibility tree.
-- Android screenshots get a plain phone body with the corners and display cutout the device reports (emulator skins have no artwork); recordings stop after 180 s before Android 14.
-- Built and tested with Xcode 27.2 (iOS 27.2 runtime) and an Android 16 emulator. Simulator internals change between Xcode releases.
+What each simulator can't do is listed in [SKILL.md › Limits](SKILL.md#limits). Built and tested with Xcode 27.2 (iOS 27.2 runtime) and an Android 16 emulator; simulator internals change between Xcode releases.
 
 ## Credits
 
