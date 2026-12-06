@@ -56,22 +56,27 @@ ui_dump() {
     sleep 0.4
   done
 }
+# Labelled elements of a dump ($1) as "label<TAB>x y" (centre, points); $2 native: only native controls, those
+# with a resource id (Chrome's own dialogs) or of another app (the launcher), never page content (Chrome's,
+# without ids), so a page's own "Install" button can't match.
+tree_text() {
+  awk -v n="${2:-}" '!/class="android.webkit.WebView"/ && !(n == "native" && /resource-id="" class="[^"]*" package="com\.android\.chrome"/)' <<< "$1" \
+    | { grep -oE '(text|content-desc)="[^"]+"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' || true; } \
+    | sed -E 's/^(text|content-desc)="([^"]*)".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\2 \3 \4 \5 \6/' \
+    | sed -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' \
+    | awk -v k="$SCALE" '{ n = NF; printf "%s", $1; for (i = 2; i <= n - 4; i++) printf " %s", $i; printf "\t%d %d\n", ($(n-3) + $(n-1)) / 2 / k, ($(n-2) + $n) / 2 / k }'
+}
+native_text() { tree_text "$(ui_dump)" native; }
 screen_text() {
   # The accessibility tree (final layout positions); OCR when it has nothing (e.g. drawn text, or no dump), and
   # added when a web view shows none of its page (Chrome fills it in lazily, often never in an installed app:
-  # just "Web View").
-  local lines xml
-  xml=$(ui_dump)
-  lines=$(grep -v 'class="android.webkit.WebView"' <<< "$xml" | { grep -oE '(text|content-desc)="[^"]+"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' || true; } \
-    | sed -E 's/^(text|content-desc)="([^"]*)".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\2 \3 \4 \5 \6/' \
-    | sed -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' \
-    | awk -v k="$SCALE" '{ n = NF; printf "%s", $1; for (i = 2; i <= n - 4; i++) printf " %s", $i; printf "\t%d %d\n", ($(n-3) + $(n-1)) / 2 / k, ($(n-2) + $n) / 2 / k }')
-  if grep -q 'class="android.webkit.WebView"' <<< "$xml" && ! grep -E '(text|content-desc)="[^"]+"' <<< "$xml" \
-    | grep -v 'class="android.webkit.WebView"' | grep -q 'resource-id="" class="[^"]*" package="com.android.chrome"'; then
+  # just "Web View"): no text of Chrome's without a resource id (page content) besides the view itself.
+  local xml lines; xml=$(ui_dump); lines=$(tree_text "$xml")
+  if [[ -z "$lines" ]] || awk '/class="android.webkit.WebView"/ { w = 1; next }
+      /(text|content-desc)="[^"]+"/ && /resource-id="" class="[^"]*" package="com\.android\.chrome"/ { p = 1 } END { exit !(w && !p) }' <<< "$xml"; then
     lines=$(printf '%s\n%s\n' "$lines" "$(ocr_text)" | sed '/^$/d')
   fi
-  if [[ -n "$lines" ]]; then echo "$lines"; return; fi
-  ocr_text
+  echo "$lines"
 }
 screen_size() { awk -v s="$MOBILE_PANEL" -v o="$MOBILE_ORIENT" 'BEGIN { split(s, a, "x"); w = a[1]; h = a[2]; if (o ~ /^landscape/) { t = w; w = h; h = t } printf "%d %d\n", w, h }'; }
 
@@ -144,38 +149,6 @@ cmd_openapp() {
   [[ -n "$hit" ]] || die "no app labelled \"$want\""
   hid tap $hit >/dev/null && echo "opened $want"
 }
-# Taps the first of LABELs that shows up within $1 seconds; $2 "exact" or "" (substrings too, like find_text); prints it.
-tap_first() {
-  local end=$((SECONDS + $1)) mode="$2" l hit text; shift 2
-  while (( SECONDS < end )); do
-    text=$(screen_text)
-    for l in "$@"; do
-      hit=$(find_text "$l" "$mode" <<< "$text")
-      [[ -n "$hit" ]] && { sleep "$TEXT_SETTLE"; hid tap $hit >/dev/null; echo "$l"; return; }
-    done
-    sleep 1
-  done
-  return 1
-}
-# Taps the first of the labels (any case) on a native control: one with a resource id (Chrome's own dialogs) or
-# of another app (the launcher), never page content (Chrome's, without ids), so a page's own "Install" button
-# can't match; waits up to $1 seconds.
-tap_native() {
-  local end=$((SECONDS + $1)) l b xml; shift
-  while (( SECONDS < end )); do
-    xml=$(ui_dump)
-    for l in "$@"; do
-      b=$(grep -iF "text=\"$l\"" <<< "$xml" | grep -E 'resource-id="[^"]+"|package="[^"]+"' | grep -vE 'resource-id="" class="[^"]*" package="com\.android\.chrome"' \
-        | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1 | grep -oE '[0-9]+' | tr '\n' ' ')
-      if [[ -n "$b" ]]; then
-        sleep "$TEXT_SETTLE"
-        hid tap $(awk -v k="$SCALE" '{ printf "%d %d", ($1 + $3) / 2 / k, ($2 + $4) / 2 / k }' <<< "$b") >/dev/null; echo "$l"; return
-      fi
-    done
-    sleep 1
-  done
-  return 1
-}
 cmd_install_pwa() {
   # Chrome first asks Google's server for a WebAPK; when that fails (localhost; no network: up to 60 s) it adds a
   # shortcut instead, which the launcher asks to confirm. The tab must stay open until then. Dialog buttons are
@@ -183,12 +156,12 @@ cmd_install_pwa() {
   local url="${1:?install-pwa URL}" webapks end
   webapks=$(ash pm list packages org.chromium.webapk | wc -l)
   cmd_open "$url" >/dev/null; sleep 2
-  tap_first 8 "" "Customize and control Google Chrome" "More options" >/dev/null || die "no Chrome menu button (try: text)"
-  tap_first 5 exact "Install app" "Add to Home screen" >/dev/null || die "no install item in Chrome's menu (try: text)"
-  tap_native 10 "Install" "Add" >/dev/null || die "no Install / Add in Chrome's dialog (try: text)"
+  tap_text 8 "" "Customize and control Google Chrome" "More options" >/dev/null   # Chrome's menu button
+  tap_text 5 exact "Install app" "Add to Home screen" >/dev/null
+  tap_text 10 native Install Add >/dev/null
   end=$((SECONDS + 90))
   while (( SECONDS < end )); do
-    tap_native 3 "Add to home screen" "Add automatically" >/dev/null && { echo "added to the Home Screen (Chrome shortcut): openapp SHORT_NAME"; return; }
+    wait_text 3 native "Add to home screen" "Add automatically" >/dev/null && tap_text 0 native "Add to home screen" "Add automatically" >/dev/null && { echo "added to the Home Screen (Chrome shortcut): openapp SHORT_NAME"; return; }
     (( $(ash pm list packages org.chromium.webapk | wc -l) > webapks )) && { echo "installed as a WebAPK: openapp SHORT_NAME"; return; }
   done
   die "no launcher confirmation or WebAPK after 90 s (try: text, shot)"
@@ -237,12 +210,7 @@ cmd_push_permission() {
   # Android's permission for Chrome (13+), then the site's: Chrome ignores DevTools grants, so the page asks
   # (as a user gesture) and Chrome's prompt is answered. The page must be in front.
   ash pm grant com.android.chrome android.permission.POST_NOTIFICATIONS 2>/dev/null || true
-  local state; state=$(web eval "Notification.permission")
-  if [[ "$state" != granted ]]; then
-    web eval "Notification.requestPermission(); 'asked'" >/dev/null
-    tap_text Allow 6 exact >/dev/null; sleep 0.5; state=$(web eval "Notification.permission")
-  fi
-  echo "notifications: $state"
+  local state; state=$(ask_notifications); echo "notifications: $state"
   [[ "$state" == granted ]] || die "Chrome did not grant it (a site once blocked stays blocked: Chrome › Site settings › Notifications)"
 }
 cmd_push() {   # runs the service worker's push handler; event.data is {title, body}

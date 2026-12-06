@@ -158,22 +158,18 @@ cmd_openapp() {
 # in the bottom toolbar, portrait) → Share → View More → Add to Home Screen → Add. Done when the new web clip
 # exists and SpringBoard shows it; prints its label for openapp.
 sheet_step() {   # $1 label, $2 row|exact|"", $3 what must show next ("": none), $4 its mode
-  local x y try
-  [[ -n "$3" ]] && seen_text "$3" 0 "${4:-}" && return 0   # already there (the previous tap went through late)
+  local m x y try; m=$([[ $2 == exact ]] && echo exact || true)
+  [[ -n "$3" ]] && wait_text 0 "${4:-}" "$3" >/dev/null && return 0   # already there (the previous tap went through late)
   for try in 1 2 3; do
-    seen_text "$1" 6 "$([[ $2 == exact ]] && echo exact)" || die "no \"$1\" on screen (try: text, shot)"
-    sleep 0.6; read -r x y <<< "$(screen_text | find_text "$1" "$([[ $2 == exact ]] && echo exact)")"
+    wait_text 6 "$m" "$1" >/dev/null || die "no \"$1\" on screen (try: text, shot)"
+    sleep 0.6; read -r x y <<< "$(screen_text | find_text "$1" "$m")"   # where it stopped moving
     [[ -n "${y:-}" ]] || continue
     [[ "$2" == row ]] && x=$(( $(hid size | cut -d' ' -f1) / 2 ))
     hid tap "$x" "$y" >/dev/null
     [[ -z "$3" ]] && return 0
-    seen_text "$3" 4 "${4:-}" && return 0
+    wait_text 4 "${4:-}" "$3" >/dev/null && return 0
   done
   die "\"$1\" did not open \"$3\" (try: text, shot)"
-}
-seen_text() {   # $1 on screen within $2 seconds ($3: exact)? Unlike tap_text, never fatal.
-  local end=$((SECONDS + $2))
-  until screen_text | find_text "$1" "${3:-}" | grep -q .; do (( SECONDS < end )) || return 1; sleep 0.5; done
 }
 cmd_install_pwa() {
   local url="${1:?install-pwa URL}" host clips before w h x y f new title i
@@ -184,13 +180,13 @@ cmd_install_pwa() {
   for f in 0.293 0.26 0.32; do   # the page menu button's place across iPhone widths
     cmd_open "$url" >/dev/null
     for i in $(seq 15); do   # the page loaded: its host in the address bar; Safari's first-run notice answered
-      seen_text Continue 0 exact && tap_text Continue 1 exact >/dev/null
-      seen_text "$host" 0 && break; sleep 1
+      wait_text 0 exact Continue >/dev/null && tap_text 1 exact Continue >/dev/null
+      wait_text 0 "" "$host" >/dev/null && break; sleep 1
     done
     read -r _ y <<< "$(screen_text | find_text "$host")"; [[ -n "${y:-}" ]] || die "Safari shows no address with $host (try: text)"
     x=$(awk -v w="$w" -v f="$f" 'BEGIN { printf "%d", w * f }')
     hid tap "$x" "$y" >/dev/null
-    seen_text Share 4 && break
+    wait_text 4 "" Share >/dev/null && break
     f=""   # missed (it may have opened the address field): reopen the page and try the next place
   done
   [[ -n "$f" ]] || die "could not open Safari's page menu (try: text, shot)"
@@ -201,7 +197,7 @@ cmd_install_pwa() {
   # Safari makes the clip's folder when this sheet opens; it is installed once Add writes its Info.plist.
   # The keyboard comes up with the sheet, and a tap meanwhile is ignored: tap Add until that happens.
   local try; for try in 1 2 3 4; do
-    sleep 1; tap_text Add 4 exact >/dev/null
+    sleep 1; tap_text 4 exact Add >/dev/null
     for i in $(seq 8); do
       new=$(comm -13 <(echo "$before") <({ ls -d "$clips"/*.webclip 2>/dev/null || true; } | sort) | while read -r c; do if [[ -f "$c/Info.plist" ]]; then echo "$c"; fi; done | head -1)
       [[ -n "$new" ]] && break 2; sleep 0.5
@@ -296,12 +292,7 @@ cmd_push_permission() {
   cmd_openapp "$title" >/dev/null
   # Wait for the app's own (standalone) page, then ask as a user gesture and answer the prompt.
   for _ in $(seq 10); do web eval "$JS_STANDALONE && document.readyState == 'complete'" 2>/dev/null | grep -q true && break; sleep 2; done
-  # iOS reports "denied" for a web app that never asked, so ask unless granted.
-  if [[ "$(web eval "Notification.permission")" != granted ]]; then
-    web eval "Notification.requestPermission(); 'asked'" >/dev/null
-    tap_text Allow 8 exact >/dev/null; sleep 1
-  fi
-  state=$(web eval "Notification.permission"); echo "$title notifications: $state"
+  state=$(ask_notifications); echo "$title notifications: $state"
   [[ "$state" == granted ]] || die "a refusal stays until the app is removed (uninstall, add it again)"
 }
 cmd_push() {

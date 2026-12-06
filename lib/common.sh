@@ -46,18 +46,40 @@ find_text() {
     tolower($1) == tolower(q) && !e { e = $2 } index(tolower($1), tolower(q)) && !s { s = $2 }
     END { if (e) print e; else if (m != "exact" && s) print s }'
 }
-# Taps a label once it is on screen and still (two reads agree), waiting up to $2 seconds; when time is up the
-# latest read is used.
-tap_text() {
-  local want="$1" mode="${3:-}" hit last="" end=$((SECONDS + ${2%.*}))
+# The first of LABELs on screen within SECS, as "label<TAB>x y". MODE: exact (the whole label, any case), native
+# (exact, and only the platform's own controls: native_text, Android), else substrings too. Never fatal: status 1
+# when none showed.
+wait_text() {
+  local end=$((SECONDS + ${1%.*})) mode="$2" read=screen_text text l hit; shift 2
+  if [[ "$mode" == native ]]; then read=native_text; mode=exact; fi
   while :; do
-    hit=$(screen_text | find_text "$want" "$mode")
+    text=$($read)
+    for l in "$@"; do hit=$(find_text "$l" "$mode" <<< "$text"); [[ -z "$hit" ]] || { printf '%s\t%s\n' "$l" "$hit"; return; }; done
+    (( SECONDS < end )) || return 1
+    sleep "$TEXT_SETTLE"
+  done
+}
+# Taps the first of LABELs once it is on screen and still (two reads agree), waiting up to SECS (MODE as
+# wait_text); when time is up the latest read is used.
+tap_text() {
+  local end=$((SECONDS + ${1%.*})) mode="$2" hit last=""; shift 2
+  while :; do
+    hit=$(wait_text 0 "$mode" "$@") || hit=""
     [[ -n "$hit" && "$hit" == "$last" ]] && break
-    if (( SECONDS >= end )); then [[ -n "$hit" ]] && break; die "no \"$want\" on screen (try: text)"; fi
+    if (( SECONDS >= end )); then [[ -n "$hit" ]] && break; die "no $(printf '"%s" or ' "$@" | sed 's/ or $//') on screen (try: text)"; fi
     last="$hit"; sleep "$TEXT_SETTLE"
   done
   sleep "$TEXT_SETTLE"   # a still frame can come a moment before a sheet accepts touches
-  hid tap $hit >/dev/null && echo "tap $hit (\"$want\")"
+  hid tap ${hit#*$'\t'} >/dev/null && echo "tap ${hit#*$'\t'} (\"${hit%%$'\t'*}\")"
+}
+# Asks the page in front for notification permission (as a user gesture) and answers the prompt; prints the
+# permission. Asks unless granted: iOS reports "denied" for a web app that never asked.
+ask_notifications() {
+  if [[ "$(web eval "Notification.permission")" != granted ]]; then
+    web eval "Notification.requestPermission(); 'asked'" >/dev/null
+    tap_text 8 exact Allow >/dev/null; sleep 1   # the page sees the answer a moment after the prompt closes
+  fi
+  web eval "Notification.permission"
 }
 
 # JavaScript used on both platforms.
@@ -154,7 +176,7 @@ network_profile() {
   esac
 }
 cmd_text() { screen_text; }
-cmd_taptext() { tap_text "${1:?taptext LABEL [waitSec] [exact]}" "${2:-0}" "${3:-}"; }
+cmd_taptext() { tap_text "${2:-0}" "${3:-}" "${1:?taptext LABEL [waitSec] [exact]}"; }
 cmd_shot() {
   local out; out=$(state_file shot.png)
   screenshot "$out"; sips -Z "${1:-$SHOT_SIZE}" "$out" >/dev/null
