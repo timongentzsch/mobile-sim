@@ -52,7 +52,7 @@ screen_text() {
   local lines xml
   for _ in 1 2 3; do adb shell uiautomator dump /sdcard/mobile-ui.xml 2>/dev/null | grep -q "dumped to" && break; sleep 0.4; done   # fails while animating
   xml=$(ash cat /sdcard/mobile-ui.xml | tr '>' '\n')
-  lines=$(grep -v 'class="android.webkit.WebView"' <<< "$xml" | grep -oE '(text|content-desc)="[^"]+"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' \
+  lines=$(grep -v 'class="android.webkit.WebView"' <<< "$xml" | { grep -oE '(text|content-desc)="[^"]+"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' || true; } \
     | sed -E 's/^(text|content-desc)="([^"]*)".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\2 \3 \4 \5 \6/' \
     | sed -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' \
     | awk -v k="$SCALE" '{ n = NF; printf "%s", $1; for (i = 2; i <= n - 4; i++) printf " %s", $i; printf "\t%d %d\n", ($(n-3) + $(n-1)) / 2 / k, ($(n-2) + $n) / 2 / k }')
