@@ -27,6 +27,14 @@ func describe(_ v: [String: Any]?) -> String {
   return v["description"] as? String ?? (v["type"] as? String ?? "?")
 }
 
+/// Frame times (ms) over `seconds`: count, rate, average, worst, and how many were slow: longer than a 60 Hz frame
+/// (16.7 ms) plus slack for timer jitter (requestAnimationFrame gaps of an idle page measure 16.5 to 17 ms).
+func frameSummary(_ ms: [Double], seconds: Double) -> String {
+  let slow = 17.5
+  return String(format: "frames %d (%.0f/s)  avg %.1f ms  max %.1f ms  over %.1f ms: %d", ms.count, Double(ms.count) / seconds,
+                ms.reduce(0, +) / Double(ms.count), ms.max() ?? 0, slow, ms.filter { $0 > slow }.count)
+}
+
 /// One network request, filled from the protocol's Network events.
 struct NetRequest { var url = "", type = "", status = 0, source = "", bytes = 0, start = 0.0, end = 0.0, error = "" }
 

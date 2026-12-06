@@ -271,10 +271,7 @@ case "perf":
   _ = call("Timeline.stop")
   func stat(_ xs: [Double]) -> String { xs.isEmpty ? "n/a" : String(format: "avg %.1f%%  max %.1f%%", xs.reduce(0, +) / Double(xs.count), xs.max()!) }
   out("cpu (web process)  \(stat(cpu))   main thread \(stat(mainThread))   samples \(cpu.count)")
-  if !frames.isEmpty {
-    out(String(format: "frames %d (%.0f/s)  avg %.1f ms  max %.1f ms  over 16.7 ms: %d", frames.count, Double(frames.count) / secs,
-               frames.reduce(0, +) / Double(frames.count), frames.max()!, frames.filter { $0 > 16.7 }.count))
-  }
+  if !frames.isEmpty { out(frameSummary(frames, seconds: secs)) }
   if work.isEmpty { out("work: none (page idle)") }
   for (type, w) in work.sorted(by: { ($0.value.ms, $0.value.count) > ($1.value.ms, $1.value.count) }).prefix(10) {
     out(String(format: "  %@  %d× (%.0f/s)  total %.1f ms  max %.2f ms", type as NSString, w.count, Double(w.count) / secs, w.ms, w.maxMs))

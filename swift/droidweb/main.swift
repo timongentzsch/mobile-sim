@@ -187,10 +187,7 @@ case "perf":
   let b = metrics()
   let d = { (k: String) in (b[k] ?? 0) - (a[k] ?? 0) }
   let gaps = ((frames["result"] as? [String: Any])?["value"] as? [Double] ?? []).dropFirst()
-  if !gaps.isEmpty {
-    out(String(format: "frames %d (%.0f/s)  avg %.1f ms  max %.1f ms  over 16.7 ms: %d", gaps.count, Double(gaps.count) / secs,
-               gaps.reduce(0, +) / Double(gaps.count), gaps.max()!, gaps.filter { $0 > 17.5 }.count))
-  }
+  if !gaps.isEmpty { out(frameSummary(Array(gaps), seconds: secs)) }
   out(String(format: "main thread: task %.1f ms  script %.1f ms  layout %.1f ms (%.0f×)  style %.1f ms (%.0f×)",
              d("TaskDuration") * 1000, d("ScriptDuration") * 1000, d("LayoutDuration") * 1000, d("LayoutCount"),
              d("RecalcStyleDuration") * 1000, d("RecalcStyleCount")))
