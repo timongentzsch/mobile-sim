@@ -192,7 +192,7 @@ cmd_install_pwa() {
   local try; for try in 1 2 3 4; do
     sleep 1; tap_text 4 exact Add >/dev/null
     for i in $(seq 8); do
-      new=$(comm -13 <(echo "$before") <({ ls -d "$clips"/*.webclip 2>/dev/null || true; } | sort) | while read -r c; do if [[ -f "$c/Info.plist" ]]; then echo "$c"; fi; done | head -1)
+      new=$(comm -13 <(echo "$before") <({ ls -d "$clips"/*.webclip 2>/dev/null || true; } | sort) | while read -r c; do if [[ -f "$c/Info.plist" ]]; then echo "$c"; fi; done | awk 'NR == 1')
       [[ -n "$new" ]] && break 2; sleep 0.5
     done
   done
@@ -310,8 +310,9 @@ cmd_mem() {
   fi
   case "${2:-footprint}" in
     footprint) footprint "$pid" 2>/dev/null | sed -n '2p;5,20p' ;;
-    vmmap) vmmap --summary "$pid" 2>/dev/null | grep -v '^DYLD_SHARED_REGION' | sed -n '/^Physical footprint/,/^$/p;/^REGION TYPE/,/^TOTAL/p' | head -45 ;;
-    heap) heap -s "$pid" 2>/dev/null | grep -E '^All zones: .*bytes' | head -1; heap -s "$pid" 2>/dev/null | sed -n '/COUNT/,+22p' | grep -v '=====' ;;
+    vmmap) vmmap --summary "$pid" 2>/dev/null | grep -v '^DYLD_SHARED_REGION' | sed -n '/^Physical footprint/,/^$/p;/^REGION TYPE/,/^TOTAL/p' | awk 'NR <= 45' ;;
+    heap) local h; h=$(heap -s "$pid" 2>/dev/null) || true
+      awk '/^All zones: .*bytes/ && !n++' <<< "$h"; sed -n '/COUNT/,+22p' <<< "$h" | grep -v '=====' ;;
     *) die "mem MATCH [footprint|vmmap|heap]" ;;
   esac
 }

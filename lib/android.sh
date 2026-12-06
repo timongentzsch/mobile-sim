@@ -112,7 +112,7 @@ cmd_orient() {
 }
 cmd_hinge() {   # foldable AVDs: the console knows folded and open
   [[ -n "${1:-}" ]] || die "hinge DEG (foldable AVDs: below 90 folds, else opens)"
-  adb emu "$( (( ${1%.*} < 90 )) && echo fold || echo unfold )" | head -1
+  adb emu "$( (( ${1%.*} < 90 )) && echo fold || echo unfold )" | awk 'NR == 1'
 }
 
 # Apps
@@ -165,7 +165,7 @@ cmd_textsize() {   # iOS content-size names or a scale
     for (i = 1; i < length(m); i += 2) if (m[i] == n) { print m[i + 1]; exit } print (n ~ /^accessibility/ ? 2 : n) }')
   ash settings put system font_scale "$v" && echo "font scale $v"
 }
-cmd_location() { adb emu geo fix "${2:?location LAT LON}" "$1" | head -1; }   # the console takes longitude first
+cmd_location() { adb emu geo fix "${2:?location LAT LON}" "$1" | awk 'NR == 1'; }   # the console takes longitude first
 cmd_locale() {   # Chrome's own language (per-app locale, no root); Chrome restarts
   local l="${1:?locale de-DE}"; l="${l//_/-}"
   ash cmd locale set-app-locales com.android.chrome --locales "$l"; ash am force-stop com.android.chrome; echo "Chrome locale $l (restarted)"
@@ -213,7 +213,7 @@ cmd_uninstall() {   # a package (WebAPKs are org.chromium.webapk.*); Chrome's pl
 }
 
 # Stats and video
-cmd_stats() { ash top -b -n 1 -o PID,%CPU,RES,NAME | awk -v m="${1:-}" 'NR <= 5 || (m != "" && index(tolower($0), tolower(m)))' | head -25; }
+cmd_stats() { ash top -b -n 1 -o PID,%CPU,RES,NAME | awk -v m="${1:-}" '(NR <= 5 || (m != "" && index(tolower($0), tolower(m)))) && n++ < 25'; }
 cmd_mem() { ash dumpsys meminfo "${1:?mem PACKAGE}" | sed -n '/App Summary/,/TOTAL SWAP/p'; }
 # No time limit on Android 14+ (API 34); older versions stop after 180 s.
 record_begin() {
