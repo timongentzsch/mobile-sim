@@ -37,20 +37,21 @@ dev() { xcrun simctl spawn "$MOBILE_DEVICE" "$ROOT/bin/simdev" "$@"; }
 framed() { [[ "${MOBILE_FRAME:-1}" == 1 && "$DISPLAY_ID" == 1 ]]; }   # frame artwork exists for the main display
 # $2: another display than the live one, or the live one without the frame's corner mask.
 screenshot() { xcrun simctl io "$MOBILE_DEVICE" screenshot --display="${2:-$DISPLAY_ID}" $([[ -z "${2:-}" ]] && framed && echo --mask=alpha) "$1" >/dev/null 2>&1; }
-# The UI orientation an open page reports, as `orient` names it (empty: no page).
-page_orient() {
+# The UI orientation, as `orient` names it, of a screen whose shot is W x H: what an open page reports, else
+# the shape (landscape-right, as iOS 27.2 turns and unfolds).
+ui_orient() {
   case "$(web eval "screen.orientation.type" 2>/dev/null || true)" in
     landscape-primary) echo landscape-left ;; landscape-secondary) echo landscape-right ;; portrait-*) echo portrait ;;
+    *) (( $1 > $2 )) && echo landscape-right || echo portrait ;;
   esac
 }
 # The stored orientation can lag the screen (a rotation can finish after `orient` gave up): when a
-# shot's shape disagrees, take the page's (else landscape-right, as iOS 27.2 turns) and store it, so the
-# frame and later taps follow the screen (the inner screen too, which has no frame).
+# shot's shape disagrees, take the UI's and store it, so the frame and later taps follow the screen (the
+# inner screen too, which has no frame).
 frame_shot() {
   local w h o="$MOBILE_ORIENT"; read -r w h <<< "$(img_size "$1")"
   if { (( w > h )) && [[ "$o" != landscape-* ]]; } || { (( w <= h )) && [[ "$o" == landscape-* ]]; }; then
-    o=$(page_orient); [[ -n "$o" ]] || { (( w > h )) && o=landscape-right || o=portrait; }
-    state_set "orient.$SCREEN" "$o"; export MOBILE_ORIENT="$o"
+    o=$(ui_orient "$w" "$h"); state_set "orient.$SCREEN" "$o"; export MOBILE_ORIENT="$o"
   fi
   framed && "$ROOT/bin/media" frame "$1" "$1" "$(hid chrome)" "$o" "$(hid scale)" >/dev/null || true
 }
@@ -123,9 +124,7 @@ cmd_hinge() {
   if (( dark )); then
     screenshot "$f" 3; read -r w h <<< "$(img_size "$f")"
     state_set screen "inner $(( (w < h ? w : h) / 3 ))x$(( (w < h ? h : w) / 3 ))"   # native panel in points (portrait)
-    # Its UI orientation: an open page knows it; else the screenshot's shape (iOS 27.2 unfolds to landscape-secondary).
-    o=$(page_orient); [[ -n "$o" ]] || { (( w > h )) && o=landscape-right || o=portrait; }
-    state_set orient.inner "$o"; echo "hinge $1: inner screen live"
+    o=$(ui_orient "$w" "$h"); state_set orient.inner "$o"; echo "hinge $1: inner screen live"
   else
     state_set screen outer; echo "hinge $1: outer screen live"
   fi
@@ -174,7 +173,7 @@ sheet_step() {   # $1 label, $2 row|exact|"", $3 what must show next ("": none),
 cmd_install_pwa() {
   local url="${1:?install-pwa URL}" host clips before w h x y f new title i
   host=${url#*://}; host=${host%%[/:?#]*}
-  clips="$(xcrun simctl getenv "$MOBILE_DEVICE" HOME)/Library/WebClips"
+  clips=$(clips_dir)
   before=$({ ls -d "$clips"/*.webclip 2>/dev/null || true; } | sort)
   read -r w h <<< "$(hid size)"; (( w < h )) || die "install-pwa needs portrait (orient portrait)"
   for f in 0.293 0.26 0.32; do   # the page menu button's place across iPhone widths
@@ -208,22 +207,23 @@ cmd_install_pwa() {
   echo "installed web app \"$title\" ($(clip_value "$new" URL)): openapp \"$title\""
 }
 cmd_webapps() {   # installed web apps, newest first: title, URL
-  local clips c; clips="$(xcrun simctl getenv "$MOBILE_DEVICE" HOME)/Library/WebClips"
-  for c in $(ls -td "$clips"/*.webclip 2>/dev/null); do
+  local c
+  for c in $(ls -td "$(clips_dir)"/*.webclip 2>/dev/null); do
     if [[ -f "$c/Info.plist" ]]; then printf '%s\t%s\n' "$(clip_value "$c" Title)" "$(clip_value "$c" URL)"; fi   # no Info.plist: an Add sheet left open
   done
 }
 # Installed web apps are web clips in the simulator's data folder; each has its own push bundle id.
+clips_dir() { echo "$(xcrun simctl getenv "$MOBILE_DEVICE" HOME)/Library/WebClips"; }
+clip_value() { plutil -extract "$2" raw "$1/Info.plist" 2>/dev/null; }
 web_clip() {   # $1: title or URL part (empty: newest) -> clip folder
-  local clips c t u; clips="$(xcrun simctl getenv "$MOBILE_DEVICE" HOME)/Library/WebClips"
-  for c in $(ls -td "$clips"/*.webclip 2>/dev/null); do
+  local c t u
+  for c in $(ls -td "$(clips_dir)"/*.webclip 2>/dev/null); do
     [[ -f "$c/Info.plist" ]] || continue   # iOS may still be writing a new one
-    t=$(plutil -extract Title raw "$c/Info.plist" 2>/dev/null); u=$(plutil -extract URL raw "$c/Info.plist" 2>/dev/null)
+    t=$(clip_value "$c" Title || true); u=$(clip_value "$c" URL || true)
     [[ -z "${1:-}" || "$t" == "$1" || "$u" == *"$1"* ]] && { echo "$c"; return; }
   done
-  die "no installed web app${1:+ matching \"$1\"} (SKILL.md: Installing a PWA)"
+  die "no installed web app${1:+ matching \"$1\"} (SKILL.md: PWA loop)"
 }
-clip_value() { plutil -extract "$2" raw "$1/Info.plist"; }
 cmd_install() { xcrun simctl install "$MOBILE_DEVICE" "${1:?install APP.app}" && echo "installed $(plutil -extract CFBundleIdentifier raw "$1/Info.plist" 2>/dev/null || echo "$1")"; }
 cmd_uninstall() {
   # A native app by bundle id, else an installed web app by title or URL. Never a default: without a
