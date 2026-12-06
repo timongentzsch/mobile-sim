@@ -78,20 +78,25 @@ func addListing(_ arg: [String: Any]) {
 rpc("_rpc_reportIdentifier:", ["WIRConnectionIdentifierKey": connID])
 var deadline = Date().addingTimeInterval(1.5)
 var asked = Set<String>()
-while let (sel, arg) = receive(until: deadline) {
+/// Applications and their pages as webinspectord reports them; returns how long to keep listening.
+func handleListing(_ sel: String, _ arg: [String: Any]) -> TimeInterval? {
   switch sel {
   case "_rpc_reportConnectedApplicationList:", "_rpc_applicationConnected:", "_rpc_applicationUpdated:":
     let list = (arg["WIRApplicationDictionaryKey"] as? [String: [String: Any]]) ?? [(arg["WIRApplicationIdentifierKey"] as? String ?? ""): arg]
     for (id, info) in list where !id.isEmpty {
       apps[id] = (info["WIRApplicationNameKey"] as? String ?? id, (info["WIRIsApplicationActiveKey"] as? Int ?? 0) != 0)
+      pages = pages.map { $0.app == id ? Page(app: $0.app, appName: apps[id]!.name, id: $0.id, url: $0.url, title: $0.title, active: apps[id]!.active, worker: $0.worker) : $0 }
       if asked.insert(id).inserted { rpc("_rpc_forwardGetListing:", ["WIRApplicationIdentifierKey": id, "WIRConnectionIdentifierKey": connID]) }
     }
-    deadline = Date().addingTimeInterval(1.0)
+    return 1.0
   case "_rpc_applicationSentListing:":
     addListing(arg)
-    deadline = Date().addingTimeInterval(0.4)
-  default: break
+    return 0.4
+  default: return nil
   }
+}
+while let (sel, arg) = receive(until: deadline) {
+  if let more = handleListing(sel, arg) { deadline = Date().addingTimeInterval(more) }
 }
 // Right after a boot webinspectord lists pages late: keep asking for up to 12 s before giving up.
 let giveUp = Date().addingTimeInterval(12)
@@ -100,6 +105,18 @@ while pages.isEmpty, Date() < giveUp {
   while let (sel, arg) = receive(until: Date().addingTimeInterval(1)), sel == "_rpc_applicationSentListing:" || pages.isEmpty {
     if sel == "_rpc_applicationSentListing:" { addListing(arg) }
     if !pages.isEmpty { break }
+  }
+}
+// A web app just opened from the Home Screen connects and lists its page a moment after it shows; meanwhile
+// only background pages are known, and a Safari tab behind it still says "visible". With no MATCH and no
+// loaded page of the app in front, wait up to 5 s for one rather than pick a page that is not on screen.
+// A page still at about:blank is one that is starting to load: wait for its address too.
+func ready(_ p: Page) -> Bool { p.active && !p.worker && !p.url.isEmpty && p.url != "about:blank" }
+if match == nil, cmd != "pages", !pages.contains(where: ready) {
+  let until = Date().addingTimeInterval(5)
+  while Date() < until, !pages.contains(where: ready) {
+    for (id, a) in apps where a.active { rpc("_rpc_forwardGetListing:", ["WIRApplicationIdentifierKey": id, "WIRConnectionIdentifierKey": connID]) }
+    while let (sel, arg) = receive(until: Date().addingTimeInterval(0.5)) { _ = handleListing(sel, arg) }
   }
 }
 pages.sort { ($0.active ? 0 : 1, $0.app, $0.id) < ($1.active ? 0 : 1, $1.app, $1.id) }

@@ -61,8 +61,9 @@ final class CDP {
     task.send(.string(jsonString(["id": id, "method": method, "params": params]))) { _ in }
     return id
   }
-  // Waits for the reply to `method`, delivering events meanwhile.
-  @discardableResult func call(_ method: String, _ params: [String: Any] = [:], timeout: Double = 15) -> [String: Any] {
+  // Waits for the reply to `method`, delivering events meanwhile. `probe`: a failure or timeout gives [:]
+  // instead of ending the command.
+  @discardableResult func call(_ method: String, _ params: [String: Any] = [:], timeout: Double = 15, probe: Bool = false) -> [String: Any] {
     let id = send(method, params)
     let deadline = Date().addingTimeInterval(timeout)
     while true {
@@ -74,11 +75,11 @@ final class CDP {
       lock.unlock()
       pending.forEach { onEvent($0.0, $0.1) }
       if let reply {
-        if let e = reply["error"] as? [String: Any] { die("\(method): \(e["message"] ?? e)") }
+        if let e = reply["error"] as? [String: Any] { if probe { return [:] }; die("\(method): \(e["message"] ?? e)") }
         return reply["result"] as? [String: Any] ?? [:]
       }
-      if gone { die("connection closed") }
-      if Date() > deadline { die("\(method) timed out") }
+      if gone { if probe { return [:] }; die("connection closed") }
+      if Date() > deadline { if probe { return [:] }; die("\(method) timed out") }
     }
   }
   // Delivers events for `secs` (or until `done`).
@@ -105,18 +106,28 @@ if cmd == "pages" {
 let pages = all.filter { $0.type == "page" && !$0.url.hasPrefix("chrome-native://") }
   .filter { p in match.map { p.url.localizedCaseInsensitiveContains($0) || p.title.localizedCaseInsensitiveContains($0) } ?? true }
 guard !pages.isEmpty else { die("no page\(match.map { " matching \"\($0)\"" } ?? "") (try: pages)") }
+// For choosing a tab: Chrome freezes background tabs (old ones never answer), so a short, non-fatal ask.
 func evalValue(_ c: CDP, _ js: String) -> Any? {
-  ((c.call("Runtime.evaluate", ["expression": js, "returnByValue": true])["result"] as? [String: Any])?["value"])
+  ((c.call("Runtime.evaluate", ["expression": js, "returnByValue": true], timeout: 2, probe: true)["result"] as? [String: Any])?["value"])
 }
-// Several tabs: use the one on screen.
-var page = pages[0], cdp = CDP(pages[0].ws)
+// Several tabs: use the one on screen. A tab behind an installed web app can still report itself visible, so
+// with MOBILE_WEBAPP (1: a web app's activity is in front, 0: Chrome's) the display mode must match too.
+var page = pages[0], cdp: CDP
 if pages.count > 1 {
-  for p in pages {
-    let c = CDP(p.ws)
-    if evalValue(c, "document.visibilityState") as? String == "visible" { page = p; cdp = c; break }
-    c.task.cancel()
+  // All tabs asked at once, both questions in one round trip (old tabs are frozen and never answer).
+  let want = ProcessInfo.processInfo.environment["MOBILE_WEBAPP"].map { $0 == "1" }
+  let conns = pages.map { CDP($0.ws) }
+  var states = [[Any]?](repeating: nil, count: pages.count)
+  let lock = NSLock()
+  DispatchQueue.concurrentPerform(iterations: pages.count) { i in
+    let v = evalValue(conns[i], "[document.visibilityState, !matchMedia('(display-mode: browser)').matches]") as? [Any]
+    lock.lock(); states[i] = v; lock.unlock()
   }
-}
+  let visible = pages.indices.filter { states[$0]?.first as? String == "visible" }
+  let pick = visible.first { want == nil || states[$0]?.last as? Bool == want } ?? visible.first ?? 0
+  page = pages[pick]; cdp = conns[pick]
+  for (i, c) in conns.enumerated() where i != pick { c.task.cancel() }
+} else { cdp = CDP(pages[0].ws) }
 let origin = URL(string: page.url).map { "\($0.scheme ?? "http")://\($0.host ?? "")" + ($0.port.map { ":\($0)" } ?? "") } ?? ""
 
 var consoleOn = false

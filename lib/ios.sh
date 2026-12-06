@@ -36,7 +36,23 @@ web() { "$ROOT/bin/simweb" "$@"; }
 dev() { xcrun simctl spawn "$MOBILE_DEVICE" "$ROOT/bin/simdev" "$@"; }
 framed() { [[ "${MOBILE_FRAME:-1}" == 1 && "$DISPLAY_ID" == 1 ]]; }   # frame artwork exists for the main display
 screenshot() { xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" $(framed && echo --mask=alpha) "$1" >/dev/null 2>&1; }
-frame_shot() { framed && "$ROOT/bin/media" frame "$1" "$1" "$(hid chrome)" "$MOBILE_ORIENT" "$(hid scale)" >/dev/null || true; }
+# The UI orientation an open page reports, as `orient` names it (empty: no page).
+page_orient() {
+  case "$(web eval "screen.orientation.type" 2>/dev/null || true)" in
+    landscape-primary) echo landscape-left ;; landscape-secondary) echo landscape-right ;; portrait-*) echo portrait ;;
+  esac
+}
+# The stored orientation can lag the screen (a rotation can finish after `orient` gave up): when a
+# shot's shape disagrees, take the page's (else landscape-right, as iOS 27.2 turns) and store it, so the
+# frame and later taps follow the screen (the inner screen too, which has no frame).
+frame_shot() {
+  local w h o="$MOBILE_ORIENT"; read -r w h <<< "$(img_size "$1")"
+  if { (( w > h )) && [[ "$o" != landscape-* ]]; } || { (( w <= h )) && [[ "$o" == landscape-* ]]; }; then
+    o=$(page_orient); [[ -n "$o" ]] || { (( w > h )) && o=landscape-right || o=portrait; }
+    state_set "orient.$SCREEN" "$o"; export MOBILE_ORIENT="$o"
+  fi
+  framed && "$ROOT/bin/media" frame "$1" "$1" "$(hid chrome)" "$o" "$(hid scale)" >/dev/null || true
+}
 screen_text() {   # Vision OCR: iOS has no element tree for other apps
   local f k; f=$(state_file ocr.png); k=$(hid scale)
   xcrun simctl io "$MOBILE_DEVICE" screenshot --display="$DISPLAY_ID" "$f" >/dev/null 2>&1
@@ -62,25 +78,30 @@ cmd_key() { hid key "$@"; }
 cmd_orient() {
   local o="${1:-}" wide
   [[ "$o" =~ ^(portrait|pud|landscape-left|landscape-right|faceup|facedown)$ ]] || die "orient portrait|landscape-left|landscape-right|pud|faceup|facedown"
-  if [[ "$o" == pud ]] && ! xcrun simctl list devices | grep -F "$MOBILE_DEVICE" | grep -q iPad; then
+  if [[ "$o" == pud && "$SCREEN" != inner ]] && ! xcrun simctl list devices | grep -F "$MOBILE_DEVICE" | grep -q iPad; then
     echo "iPhone UI stays $MOBILE_ORIENT (apps don't rotate upside down)"; return
   fi
   # Runtimes with device motion (iPhone Duo: it has a hinge sensor) rotate through DeviceHub's orientation
   # control; others only through the legacy GSEvent, as idb decides. Remembered per device.
   local via; via=$(state_get rotation)
   [[ -n "$via" ]] || { via=$(dev hinge >/dev/null 2>&1 && echo control || echo gsevent); state_set rotation "$via"; }
-  if [[ "$via" == control ]]; then hid orient "$o"
+  # The Duo's inner panel sits a quarter turn from the device: its UI is upright when the device lies on
+  # its left side (checked with screen.orientation.type), so the device turns a quarter further.
+  local dev_o="$o"
+  [[ "$SCREEN" == inner ]] && case "$o" in portrait) dev_o=landscape-left ;; pud) dev_o=landscape-right ;;
+    landscape-right) dev_o=portrait ;; landscape-left) dev_o=pud ;; esac
+  if [[ "$via" == control ]]; then hid orient "$dev_o"
   elif [[ "$o" != face* ]]; then local codes=(portrait:1 pud:2 landscape-left:3 landscape-right:4) c
     for c in "${codes[@]}"; do [[ "${c%%:*}" == "$o" ]] && hid purple-orient "${c#*:}"; done
   fi
   [[ "$o" == face* ]] && { echo "$o"; return; }
-  # Wait until it turned (screenshot shape), then for the rotation animation to finish.
+  # Wait until it turned (screenshot shape; up to 8 s, DeviceHub can be slow), then for the animation to finish.
   local w h turned=0; [[ "$o" == landscape-* ]] && wide=1 || wide=0
-  for _ in 1 2 3 4 5 6; do
+  for _ in $(seq 16); do
     sleep 0.5; screenshot "$(state_file orient.png)"; read -r w h <<< "$(img_size "$(state_file orient.png)")"
     (( (w > h) == wide )) && { turned=1; break; }
   done
-  (( turned )) || die "the screen did not rotate to $o"
+  (( turned )) || die "the screen did not rotate to $o (the app in front may not allow it: the iPhone Home Screen never does)"
   state_set "orient.$SCREEN" "$o"; sleep 1.2; echo "$o"
 }
 
@@ -90,17 +111,20 @@ cmd_hinge() {
   # Hand the display over through SpringBoard's display service (touch routing follows it), then sweep the
   # angle sensor so apps read the new angle.
   dev swap "$1" "${2:-1}" || die "SpringBoard refused the fold"
-  hid hinge "$1" 0.3 "$from"; sleep 1
-  local f w h o; f=$(state_file hinge.png)
-  xcrun simctl io "$MOBILE_DEVICE" screenshot --display=1 "$f" >/dev/null 2>&1
-  if "$ROOT/bin/media" black "$f"; then   # the outer screen goes dark when the inner one takes over
+  hid hinge "$1" 0.3 "$from"
+  # The outer screen goes dark when the inner one takes over; the hand-over can take a few seconds, so wait
+  # (up to 6 s) until the outer screen shows the state the angle asks for (open past 90°: dark).
+  local f w h o dark; f=$(state_file hinge.png)
+  for _ in $(seq 12); do
+    sleep 0.5; xcrun simctl io "$MOBILE_DEVICE" screenshot --display=1 "$f" >/dev/null 2>&1
+    "$ROOT/bin/media" black "$f" && dark=1 || dark=0
+    (( dark == ($(awk -v a="$1" 'BEGIN { print (a > 90) }')) )) && break
+  done
+  if (( dark )); then
     xcrun simctl io "$MOBILE_DEVICE" screenshot --display=3 "$f" >/dev/null 2>&1; read -r w h <<< "$(img_size "$f")"
     state_set screen "inner $(( (w < h ? w : h) / 3 ))x$(( (w < h ? h : w) / 3 ))"   # native panel in points (portrait)
     # Its UI orientation: an open page knows it; else the screenshot's shape (iOS 27.2 unfolds to landscape-secondary).
-    case "$(web eval "screen.orientation.type" 2>/dev/null || true)" in
-      landscape-primary) o=landscape-left ;; landscape-secondary) o=landscape-right ;; portrait-*) o=portrait ;;
-      *) (( w > h )) && o=landscape-right || o=portrait ;;
-    esac
+    o=$(page_orient); [[ -n "$o" ]] || { (( w > h )) && o=landscape-right || o=portrait; }
     state_set orient.inner "$o"; echo "hinge $1: inner screen live"
   else
     state_set screen outer; echo "hinge $1: outer screen live"
@@ -120,12 +144,78 @@ cmd_openapp() {
   # Home Screen app (web apps included) by its label: page through the Home Screen, tap the icon above the label.
   local want="${1:?openapp LABEL}" hit w h; read -r w h <<< "$(hid size)"
   hid button home >/dev/null; sleep 1; hid button home >/dev/null; sleep 1.2   # out of any app, then page 1
-  for _ in 1 2 3 4 5 6; do
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     hit=$(screen_text | find_text "$want" exact); [[ -n "$hit" ]] && break
+    if (( i == 6 )); then   # a new icon can show a few seconds late: a second pass from page 1
+      sleep 2; hid button home >/dev/null; sleep 1.2; continue
+    fi
     hid swipe $((w * 70 / 100)) $((h / 2)) $((w * 10 / 100)) $((h / 2)) 0.25 >/dev/null; sleep 1.2   # inside the app area (Duo: status column at the right)
   done
-  [[ -n "$hit" ]] || die "no Home Screen app labelled \"$want\""
+  [[ -n "$hit" ]] || die "no Home Screen app labelled \"$want\" (just installed? SpringBoard can take a few seconds)"
   read -r x y <<< "$hit"; hid tap "$x" $((y - 34)) >/dev/null && echo "opened $want"
+}
+# Safari's own Add to Home Screen, a step at a time, each waiting for its sheet: page menu (left of the address
+# in the bottom toolbar, portrait) → Share → View More → Add to Home Screen → Add. Done when the new web clip
+# exists and SpringBoard shows it; prints its label for openapp.
+sheet_step() {   # $1 label, $2 row|exact|"", $3 what must show next ("": none), $4 its mode
+  local x y try
+  [[ -n "$3" ]] && seen_text "$3" 0 "${4:-}" && return 0   # already there (the previous tap went through late)
+  for try in 1 2 3; do
+    seen_text "$1" 6 "$([[ $2 == exact ]] && echo exact)" || die "no \"$1\" on screen (try: text, shot)"
+    sleep 0.6; read -r x y <<< "$(screen_text | find_text "$1" "$([[ $2 == exact ]] && echo exact)")"
+    [[ -n "${y:-}" ]] || continue
+    [[ "$2" == row ]] && x=$(( $(hid size | cut -d' ' -f1) / 2 ))
+    hid tap "$x" "$y" >/dev/null
+    [[ -z "$3" ]] && return 0
+    seen_text "$3" 4 "${4:-}" && return 0
+  done
+  die "\"$1\" did not open \"$3\" (try: text, shot)"
+}
+seen_text() {   # $1 on screen within $2 seconds ($3: exact)? Unlike tap_text, never fatal.
+  local end=$((SECONDS + $2))
+  until screen_text | find_text "$1" "${3:-}" | grep -q .; do (( SECONDS < end )) || return 1; sleep 0.5; done
+}
+cmd_install_pwa() {
+  local url="${1:?install-pwa URL}" host clips before w h x y f new title i
+  host=${url#*://}; host=${host%%[/:?#]*}
+  clips="$(xcrun simctl getenv "$MOBILE_DEVICE" HOME)/Library/WebClips"
+  before=$({ ls -d "$clips"/*.webclip 2>/dev/null || true; } | sort)
+  read -r w h <<< "$(hid size)"; (( w < h )) || die "install-pwa needs portrait (orient portrait)"
+  for f in 0.293 0.26 0.32; do   # the page menu button's place across iPhone widths
+    cmd_open "$url" >/dev/null
+    for i in $(seq 15); do   # the page loaded: its host in the address bar; Safari's first-run notice answered
+      seen_text Continue 0 exact && tap_text Continue 1 exact >/dev/null
+      seen_text "$host" 0 && break; sleep 1
+    done
+    read -r _ y <<< "$(screen_text | find_text "$host")"; [[ -n "${y:-}" ]] || die "Safari shows no address with $host (try: text)"
+    x=$(awk -v w="$w" -v f="$f" 'BEGIN { printf "%d", w * f }')
+    hid tap "$x" "$y" >/dev/null
+    seen_text Share 4 && break
+    f=""   # missed (it may have opened the address field): reopen the page and try the next place
+  done
+  [[ -n "$f" ]] || die "could not open Safari's page menu (try: text, shot)"
+  # Each step taps, then waits for the next sheet; a tap while a sheet still moves is ignored, so it taps
+  # again. Menu rows are tapped in the row's middle (OCR can read an icon into the word: "Ù Share").
+  sheet_step Share row "View More"; sheet_step "View More" "" "Add to Home Screen"
+  sheet_step "Add to Home Screen" row "Open as Web App"
+  # Safari makes the clip's folder when this sheet opens; it is installed once Add writes its Info.plist.
+  # The keyboard comes up with the sheet, and a tap meanwhile is ignored: tap Add until that happens.
+  local try; for try in 1 2 3 4; do
+    sleep 1; tap_text Add 4 exact >/dev/null
+    for i in $(seq 8); do
+      new=$(comm -13 <(echo "$before") <({ ls -d "$clips"/*.webclip 2>/dev/null || true; } | sort) | while read -r c; do if [[ -f "$c/Info.plist" ]]; then echo "$c"; fi; done | head -1)
+      [[ -n "$new" ]] && break 2; sleep 0.5
+    done
+  done
+  [[ -n "$new" ]] || die "no new web app after Add (try: text, shot)"
+  title=$(clip_value "$new" Title); sleep 2   # SpringBoard places the icon a moment later
+  echo "installed web app \"$title\" ($(clip_value "$new" URL)): openapp \"$title\""
+}
+cmd_webapps() {   # installed web apps, newest first: title, URL
+  local clips c; clips="$(xcrun simctl getenv "$MOBILE_DEVICE" HOME)/Library/WebClips"
+  for c in $(ls -td "$clips"/*.webclip 2>/dev/null); do
+    if [[ -f "$c/Info.plist" ]]; then printf '%s\t%s\n' "$(clip_value "$c" Title)" "$(clip_value "$c" URL)"; fi   # no Info.plist: an Add sheet left open
+  done
 }
 # Installed web apps are web clips in the simulator's data folder; each has its own push bundle id.
 web_clip() {   # $1: title or URL part (empty: newest) -> clip folder

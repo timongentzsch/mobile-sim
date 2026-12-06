@@ -67,8 +67,9 @@ func runTouchCommand(_ screen: Screen, settle: () -> Void, _ send: Digitizer) ->
 
   switch args.first ?? "" {
   case "tap":
-    // iOS turns contacts shorter than ~80 ms into no click.
-    let p = (num(1), num(2)); touch(p, nil, .start); pause(num(3, 0.1)); touch(p, nil, .end)
+    // iOS turns contacts shorter than ~80 ms into no click, and iOS 26's glass buttons (sheet Add/Done,
+    // menu rows) ignored 100 ms ones: 150 ms, still far below a long press (~500 ms).
+    let p = (num(1), num(2)); touch(p, nil, .start); pause(num(3, 0.15)); touch(p, nil, .end)
   case "doubletap":
     let p = (num(1), num(2)); for _ in 0..<2 { touch(p, nil, .start); pause(0.05); touch(p, nil, .end); pause(0.08) }
   case "swipe":

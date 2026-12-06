@@ -91,7 +91,7 @@ static int swapDisplay(double degrees, double seconds) {
   Swap settings = {0}; NSError *error = nil;
   if (!parse(args, &settings, &error)) { fprintf(stderr, "simdev: %s\n", error.localizedDescription.UTF8String); return 2; }
   SBSDisplayToolServiceConnection *c = [connection new];
-  for (int tries = 0; tries < 20; tries++) {   // SpringBoard may still be finishing a previous swap
+  for (int tries = 0; tries < 180; tries++) {   // SpringBoard may still be finishing a previous swap (seen: over a minute after quick fold-unfold-fold)
     __block NSError *result = nil; dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [c swapDisplayWithSettings:settings completionHandler:^(NSError *e) { result = e; dispatch_semaphore_signal(done); }];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC))) { fprintf(stderr, "simdev: SpringBoard didn't answer\n"); return 1; }

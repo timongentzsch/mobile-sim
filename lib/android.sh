@@ -29,7 +29,11 @@ cdp_port() {
   local port; port=$("$ADB" forward --list | awk -v s="$MOBILE_DEVICE" '$1 == s && $3 == "localabstract:chrome_devtools_remote" { p = $2 } END { sub("tcp:", "", p); print p }')
   [[ -n "$port" ]] && echo "$port" || adb forward tcp:0 localabstract:chrome_devtools_remote
 }
-web() { MOBILE_CDP_PORT="$(cdp_port)" "$ROOT/bin/droidweb" "$@"; }
+# Which kind of Chrome activity is in front tells droidweb whether the page on screen is an installed web app.
+web() {
+  local top; top=$(ash dumpsys activity activities | awk '/topResumedActivity/ && !f { print; f = 1 }')
+  MOBILE_WEBAPP=$([[ "$top" == *webapps.* || "$top" == *WebApk* ]] && echo 1 || echo 0) MOBILE_CDP_PORT="$(cdp_port)" "$ROOT/bin/droidweb" "$@"
+}
 screenshot() { adb exec-out screencap -p > "$1"; }
 frame_shot() {   # no artwork for emulator skins: a plain body, with the screen's corners and cutout as reported
   [[ "${MOBILE_FRAME:-1}" == 1 ]] || return 0
@@ -38,17 +42,26 @@ frame_shot() {   # no artwork for emulator skins: a plain body, with the screen'
   [[ $d =~ cutoutSpec=\{([^\}]*) ]] && spec=${BASH_REMATCH[1]}
   "$ROOT/bin/media" bezel "$1" "$1" "$MOBILE_ORIENT" "${MOBILE_PANEL%x*}" "$SCALE" "$r" "$spec" >/dev/null || true
 }
+ocr_text() {
+  screenshot "$(state_file ocr.png)"
+  "$ROOT/bin/media" text "$(state_file ocr.png)" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
+}
 screen_text() {
-  # The accessibility tree (final layout positions); OCR when it has nothing (e.g. drawn text).
-  local lines
+  # The accessibility tree (final layout positions); OCR when it has nothing (e.g. drawn text), and added when a
+  # web view shows none of its page (Chrome fills it in lazily, often never in an installed app: just "Web View").
+  local lines xml
   for _ in 1 2 3; do adb shell uiautomator dump /sdcard/mobile-ui.xml 2>/dev/null | grep -q "dumped to" && break; sleep 0.4; done   # fails while animating
-  lines=$(ash cat /sdcard/mobile-ui.xml | tr '>' '\n' | grep -oE '(text|content-desc)="[^"]+"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' \
+  xml=$(ash cat /sdcard/mobile-ui.xml | tr '>' '\n')
+  lines=$(grep -v 'class="android.webkit.WebView"' <<< "$xml" | grep -oE '(text|content-desc)="[^"]+"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' \
     | sed -E 's/^(text|content-desc)="([^"]*)".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\2 \3 \4 \5 \6/' \
     | sed -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' \
     | awk -v k="$SCALE" '{ n = NF; printf "%s", $1; for (i = 2; i <= n - 4; i++) printf " %s", $i; printf "\t%d %d\n", ($(n-3) + $(n-1)) / 2 / k, ($(n-2) + $n) / 2 / k }')
+  if grep -q 'class="android.webkit.WebView"' <<< "$xml" && ! grep -E '(text|content-desc)="[^"]+"' <<< "$xml" \
+    | grep -v 'class="android.webkit.WebView"' | grep -q 'resource-id="" class="[^"]*" package="com.android.chrome"'; then
+    lines=$(printf '%s\n%s\n' "$lines" "$(ocr_text)" | sed '/^$/d')
+  fi
   if [[ -n "$lines" ]]; then echo "$lines"; return; fi
-  screenshot "$(state_file ocr.png)"
-  "$ROOT/bin/media" text "$(state_file ocr.png)" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'
+  ocr_text
 }
 screen_size() { awk -v s="$MOBILE_PANEL" -v o="$MOBILE_ORIENT" 'BEGIN { split(s, a, "x"); w = a[1]; h = a[2]; if (o ~ /^landscape/) { t = w; w = h; h = t } printf "%d %d\n", w, h }'; }
 
@@ -114,6 +127,55 @@ cmd_openapp() {
   fi
   [[ -n "$hit" ]] || die "no app labelled \"$want\""
   hid tap $hit >/dev/null && echo "opened $want"
+}
+# Taps the first of LABELs that shows up within $1 seconds; $2 "exact" or "" (substrings too, like find_text); prints it.
+tap_first() {
+  local end=$((SECONDS + $1)) mode="$2" l hit text; shift 2
+  while (( SECONDS < end )); do
+    text=$(screen_text)
+    for l in "$@"; do
+      hit=$(find_text "$l" "$mode" <<< "$text")
+      [[ -n "$hit" ]] && { sleep "$TEXT_SETTLE"; hid tap $hit >/dev/null; echo "$l"; return; }
+    done
+    sleep 1
+  done
+  return 1
+}
+# Taps the first of the labels (any case) on a native control: one with a resource id (Chrome's own dialogs) or
+# of another app (the launcher), never page content (Chrome's, without ids), so a page's own "Install" button
+# can't match; waits up to $1 seconds.
+tap_native() {
+  local end=$((SECONDS + $1)) l b; shift
+  while (( SECONDS < end )); do
+    for _ in 1 2 3; do adb shell uiautomator dump /sdcard/mobile-ui.xml 2>/dev/null | grep -q "dumped to" && break; sleep 0.4; done
+    for l in "$@"; do
+      b=$(ash cat /sdcard/mobile-ui.xml | tr '>' '\n' | grep -iF "text=\"$l\"" | grep -E 'resource-id="[^"]+"|package="[^"]+"' | grep -vE 'resource-id="" class="[^"]*" package="com\.android\.chrome"' \
+        | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1 | grep -oE '[0-9]+' | tr '\n' ' ')
+      if [[ -n "$b" ]]; then
+        sleep "$TEXT_SETTLE"
+        hid tap $(awk -v k="$SCALE" '{ printf "%d %d", ($1 + $3) / 2 / k, ($2 + $4) / 2 / k }' <<< "$b") >/dev/null; echo "$l"; return
+      fi
+    done
+    sleep 1
+  done
+  return 1
+}
+cmd_install_pwa() {
+  # Chrome first asks Google's server for a WebAPK; when that fails (localhost; no network: up to 60 s) it adds a
+  # shortcut instead, which the launcher asks to confirm. The tab must stay open until then. Dialog buttons are
+  # tapped only as native controls, so the page's own "Install" button never matches.
+  local url="${1:?install-pwa URL}" webapks end
+  webapks=$(ash pm list packages org.chromium.webapk | wc -l)
+  cmd_open "$url" >/dev/null; sleep 2
+  tap_first 8 "" "Customize and control Google Chrome" "More options" >/dev/null || die "no Chrome menu button (try: text)"
+  tap_first 5 exact "Install app" "Add to Home screen" >/dev/null || die "no install item in Chrome's menu (try: text)"
+  tap_native 10 "Install" "Add" >/dev/null || die "no Install / Add in Chrome's dialog (try: text)"
+  end=$((SECONDS + 90))
+  while (( SECONDS < end )); do
+    tap_native 3 "Add to home screen" "Add automatically" >/dev/null && { echo "added to the Home Screen (Chrome shortcut): openapp SHORT_NAME"; return; }
+    (( $(ash pm list packages org.chromium.webapk | wc -l) > webapks )) && { echo "installed as a WebAPK: openapp SHORT_NAME"; return; }
+  done
+  die "no launcher confirmation or WebAPK after 90 s (try: text, shot)"
 }
 
 # Settings
