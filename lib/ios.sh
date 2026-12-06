@@ -273,11 +273,11 @@ cmd_network() {   # iOS 27.2's inspector can't throttle, so a local proxy shapes
   if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then   # one proxy, so the origin stays the same across profiles
     [[ -n "${2:-}" ]] || die "network PROFILE DEV_PORT: the first call puts the dev server on DEV_PORT behind http://localhost:$THROTTLE_PORT/"
     build throttle
-    nohup "$ROOT/bin/throttle" "$THROTTLE_PORT" "$2" "$STATE_DIR/throttle.mode" > "$STATE_DIR/throttle.log" 2>&1 &
+    nohup "$ROOT/bin/throttle" "$THROTTLE_PORT" "$2" "$(state_file throttle.mode)" > "$(state_file throttle.log)" 2>&1 &
     pid=$!; sleep 0.3   # a port in use ends the proxy at once
-    kill -0 "$pid" 2>/dev/null || die "$(cat "$STATE_DIR/throttle.log")"; state_set throttle "$pid"
+    kill -0 "$pid" 2>/dev/null || die "$(cat "$(state_file throttle.log)")"; state_set throttle "$pid"
   fi
-  echo "$profile" > "$STATE_DIR/throttle.mode"
+  state_set throttle.mode "$profile"
   echo "$1: http://localhost:$THROTTLE_PORT/ (page and service worker; the whole Mac: Network Link Conditioner)"
 }
 
