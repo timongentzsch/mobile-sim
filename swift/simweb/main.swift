@@ -285,37 +285,16 @@ case "net":
   // Request log: every load the page makes, with where the response came from (network, memory/disk
   // cache, service worker), status, size and time. "reload" as an argument reloads first (a full load).
   let secs = Double(params.first(where: { Double($0) != nil }) ?? "3") ?? 3
-  var reqs: [String: NetRequest] = [:], order: [String] = []
+  var log = NetLog()
   let previous = onEvent
   onEvent = { method, params in
-    let id = params["requestId"] as? String ?? ""
-    switch method {
-    case "Network.requestWillBeSent":
-      if reqs[id] == nil { order.append(id) }
-      var r = reqs[id] ?? NetRequest()
-      r.url = (params["request"] as? [String: Any])?["url"] as? String ?? ""; r.type = params["type"] as? String ?? ""
-      r.start = params["timestamp"] as? Double ?? 0; reqs[id] = r
-    case "Network.responseReceived":
-      let resp = params["response"] as? [String: Any] ?? [:]
-      reqs[id]?.status = resp["status"] as? Int ?? 0; reqs[id]?.source = resp["source"] as? String ?? ""
-      if let t = params["type"] as? String { reqs[id]?.type = t }
-    case "Network.requestServedFromMemoryCache":
-      if reqs[id] == nil { order.append(id); reqs[id] = NetRequest() }
-      let res = params["resource"] as? [String: Any] ?? [:]
-      reqs[id]?.url = res["url"] as? String ?? ""; reqs[id]?.source = "memory-cache"; reqs[id]?.status = 200
-    case "Network.loadingFinished":
-      reqs[id]?.end = params["timestamp"] as? Double ?? 0
-      reqs[id]?.bytes = ((params["metrics"] as? [String: Any])?["responseBodyBytesReceived"] as? Int) ?? 0
-    case "Network.loadingFailed":
-      reqs[id]?.end = params["timestamp"] as? Double ?? 0; reqs[id]?.error = params["errorText"] as? String ?? "failed"
-    default: break
-    }
+    log.record(method, params)
     previous(method, params)
   }
   _ = call("Page.enable"); _ = call("Network.enable")
   if params.contains("reload") { command("Page.reload", ["ignoreCache": false]) }
   pump(until: Date().addingTimeInterval(secs))
-  printRequests(order, reqs, pageURL: page.url, seconds: secs)
+  log.print(pageURL: page.url, seconds: secs)
 case "reload":
   _ = call("Page.reload", ["ignoreCache": true])
   out("reloaded \(page.url)")

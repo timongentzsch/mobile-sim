@@ -35,21 +35,54 @@ func frameSummary(_ ms: [Double], seconds: Double) -> String {
                 ms.reduce(0, +) / Double(ms.count), ms.max() ?? 0, slow, ms.filter { $0 > slow }.count)
 }
 
-/// One network request, filled from the protocol's Network events.
-struct NetRequest { var url = "", type = "", status = 0, source = "", bytes = 0, start = 0.0, end = 0.0, error = "" }
+/// The request log, filled from the protocol's Network events (WebKit and Chrome differ in how they name the
+/// response's source and size).
+struct NetLog {
+  struct Request { var url = "", type = "", status = 0, source = "", bytes = 0, start = 0.0, end = 0.0, error = "" }
+  var order: [String] = [], requests: [String: Request] = [:]
 
-/// The request log: status, source (network / cache / service-worker), type, size, time, path.
-func printRequests(_ order: [String], _ requests: [String: NetRequest], pageURL: String, seconds: Double) {
-  if order.isEmpty { out("no requests in \(seconds)s (try: net reload)") }
-  let host = URL(string: pageURL)?.host
-  for id in order {
-    guard let r = requests[id], !r.url.isEmpty else { continue }
-    let pending = r.error.isEmpty && r.status == 0
-    let status = pending ? "..." : r.error.isEmpty ? String(r.status) : "ERR"
-    let source = pending ? "pending" : r.error.isEmpty ? (r.source.isEmpty ? "?" : r.source) : r.error
-    let ms = r.end > r.start ? String(format: "%5.0fms", (r.end - r.start) * 1000) : "      -"
-    let path = r.url.hasPrefix("data:") ? "data:…" : (URL(string: r.url).map {
-      ($0.host == host ? "" : ($0.host ?? "")) + $0.path + ($0.query.map { "?" + $0 } ?? "") } ?? r.url)
-    out("\(pad(status, 4)) \(pad(source, 15)) \(pad(r.type, 11))" + String(format: "%7.1fKB %@  ", Double(r.bytes) / 1024, ms) + path)
+  mutating func record(_ method: String, _ p: [String: Any]) {
+    let id = p["requestId"] as? String ?? ""
+    switch method {
+    case "Network.requestWillBeSent":
+      if requests[id] == nil { order.append(id) }
+      var r = requests[id] ?? Request()
+      r.url = (p["request"] as? [String: Any])?["url"] as? String ?? ""; r.type = p["type"] as? String ?? ""
+      r.start = p["timestamp"] as? Double ?? 0; requests[id] = r
+    case "Network.responseReceived":
+      let resp = p["response"] as? [String: Any] ?? [:]
+      requests[id]?.status = resp["status"] as? Int ?? 0
+      // WebKit names the source; Chrome sets a flag for each.
+      requests[id]?.source = resp["source"] as? String ?? ((resp["fromServiceWorker"] as? Bool) == true ? "service-worker"
+        : (resp["fromDiskCache"] as? Bool) == true ? "disk-cache" : (resp["fromPrefetchCache"] as? Bool) == true ? "prefetch-cache" : "network")
+      if let t = p["type"] as? String { requests[id]?.type = t }
+    case "Network.requestServedFromMemoryCache":   // WebKit: a request of its own, never sent
+      if requests[id] == nil { order.append(id); requests[id] = Request() }
+      requests[id]?.url = (p["resource"] as? [String: Any])?["url"] as? String ?? ""; requests[id]?.source = "memory-cache"; requests[id]?.status = 200
+    case "Network.requestServedFromCache":   // Chrome: a request already sent
+      requests[id]?.source = "memory-cache"
+    case "Network.loadingFinished":
+      requests[id]?.end = p["timestamp"] as? Double ?? 0
+      requests[id]?.bytes = ((p["metrics"] as? [String: Any])?["responseBodyBytesReceived"] as? Int) ?? Int(p["encodedDataLength"] as? Double ?? 0)
+    case "Network.loadingFailed":
+      requests[id]?.end = p["timestamp"] as? Double ?? 0; requests[id]?.error = p["errorText"] as? String ?? "failed"
+    default: break
+    }
+  }
+
+  /// Status, source (network / cache / service-worker), type, size, time, path.
+  func print(pageURL: String, seconds: Double) {
+    if order.isEmpty { out("no requests in \(seconds)s (try: net reload)") }
+    let host = URL(string: pageURL)?.host
+    for id in order {
+      guard let r = requests[id], !r.url.isEmpty else { continue }
+      let pending = r.error.isEmpty && r.status == 0
+      let status = pending ? "..." : r.error.isEmpty ? String(r.status) : "ERR"
+      let source = pending ? "pending" : r.error.isEmpty ? (r.source.isEmpty ? "?" : r.source) : r.error
+      let ms = r.end > r.start ? String(format: "%5.0fms", (r.end - r.start) * 1000) : "      -"
+      let path = r.url.hasPrefix("data:") ? "data:…" : (URL(string: r.url).map {
+        ($0.host == host ? "" : ($0.host ?? "")) + $0.path + ($0.query.map { "?" + $0 } ?? "") } ?? r.url)
+      out("\(pad(status, 4)) \(pad(source, 15)) \(pad(r.type, 11))" + String(format: "%7.1fKB %@  ", Double(r.bytes) / 1024, ms) + path)
+    }
   }
 }

@@ -195,31 +195,12 @@ case "perf":
              (b["JSHeapTotalSize"] ?? 0) / 1048576, b["Nodes"] ?? 0, b["JSEventListeners"] ?? 0, b["Documents"] ?? 0))
 case "net":
   let secs = Double(params.first(where: { Double($0) != nil }) ?? "3") ?? 3
-  var reqs: [String: NetRequest] = [:], order: [String] = []
-  cdp.onEvent = { method, p in
-    let id = p["requestId"] as? String ?? ""
-    switch method {
-    case "Network.requestWillBeSent":
-      if reqs[id] == nil { order.append(id) }
-      var r = reqs[id] ?? NetRequest(); r.url = (p["request"] as? [String: Any])?["url"] as? String ?? ""
-      r.type = p["type"] as? String ?? ""; r.start = p["timestamp"] as? Double ?? 0; reqs[id] = r
-    case "Network.responseReceived":
-      let resp = p["response"] as? [String: Any] ?? [:]
-      reqs[id]?.status = resp["status"] as? Int ?? 0
-      reqs[id]?.source = (resp["fromServiceWorker"] as? Bool) == true ? "service-worker" : (resp["fromDiskCache"] as? Bool) == true ? "disk-cache"
-        : (resp["fromPrefetchCache"] as? Bool) == true ? "prefetch-cache" : "network"
-    case "Network.requestServedFromCache": reqs[id]?.source = "memory-cache"
-    case "Network.loadingFinished":
-      reqs[id]?.end = p["timestamp"] as? Double ?? 0; reqs[id]?.bytes = Int(p["encodedDataLength"] as? Double ?? 0)
-    case "Network.loadingFailed":
-      reqs[id]?.end = p["timestamp"] as? Double ?? 0; reqs[id]?.error = p["errorText"] as? String ?? "failed"
-    default: break
-    }
-  }
+  var log = NetLog()
+  cdp.onEvent = { method, p in log.record(method, p) }
   cdp.call("Network.enable")
   if params.contains("reload") { cdp.call("Page.reload") }
   cdp.pump(secs)
-  printRequests(order, reqs, pageURL: page.url, seconds: secs)
+  log.print(pageURL: page.url, seconds: secs)
 case "network":
   // Network conditions for the page and every service worker of its origin, held while this process lives
   // (DevTools drops emulation when its client disconnects). Arguments: offline | LATENCY_MS DOWN UP (bytes/s).
