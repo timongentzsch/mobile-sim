@@ -168,19 +168,27 @@ sheet_step() {   # $1 label, $2 row|exact|"", $3 what must show next ("": none),
   die "\"$1\" did not open \"$3\" (try: text, shot)"
 }
 cmd_install_pwa() {
-  local url="${1:?install-pwa URL}" host clips before w h x y f new title i
+  local url="${1:?install-pwa URL}" host clips before w h x y hx f new title i text
   host=${url#*://}; host=${host%%[/:?#]*}
   clips=$(clips_dir)
   before=$({ ls -d "$clips"/*.webclip 2>/dev/null || true; } | sort)
   read -r w h <<< "$(hid size)"; (( w < h )) || die "install-pwa needs portrait (orient portrait)"
-  for f in 0.293 0.26 0.32; do   # the page menu button's place across iPhone widths
+  # The page menu button: OCR reads its icon as "=" left of the address; else its place across iPhone widths
+  # (a screen with a status column, as the Duo's outer one, moves it, so the glyph is tried first).
+  for f in glyph 0.293 0.26 0.32; do
     cmd_open "$url" >/dev/null
     for i in $(seq 15); do   # the page loaded: its host in the address bar; Safari's first-run notice answered
       wait_text 0 exact Continue >/dev/null && tap_text 1 exact Continue >/dev/null
       wait_text 0 "" "$host" >/dev/null && break; sleep 1
     done
-    read -r _ y <<< "$(screen_text | find_text "$host")"; [[ -n "${y:-}" ]] || die "Safari shows no address with $host (try: text)"
-    x=$(awk -v w="$w" -v f="$f" 'BEGIN { printf "%d", w * f }')
+    text=$(screen_text)
+    read -r hx y <<< "$(find_text "$host" <<< "$text")"; [[ -n "${y:-}" ]] || die "Safari shows no address with $host (try: text)"
+    if [[ $f == glyph ]]; then
+      x=$(awk -F'\t' -v hx="$hx" -v y="$y" '$1 == "=" { split($2, p, " "); if (p[1] < hx && (p[2] - y) ^ 2 < 400) { print p[1]; exit } }' <<< "$text")
+      [[ -n "$x" ]] || continue
+    else
+      x=$(awk -v w="$w" -v f="$f" 'BEGIN { printf "%d", w * f }')
+    fi
     hid tap "$x" "$y" >/dev/null
     wait_text 4 "" Share >/dev/null && break
     f=""   # missed (it may have opened the address field): reopen the page and try the next place
