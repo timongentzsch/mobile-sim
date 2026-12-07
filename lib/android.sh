@@ -19,7 +19,7 @@ platform_init() {
 }
 hid() {   # touch goes through the emulator console (fingers stay down across steps); a real device has none
   [[ "$MOBILE_DEVICE" == emulator-* ]] || die "touch needs an emulator: $MOBILE_DEVICE has no emulator console"
-  MOBILE_CONSOLE="${MOBILE_DEVICE#emulator-}" "$ROOT/bin/droidhid" "$@"
+  MOBILE_CONSOLE="${MOBILE_DEVICE#emulator-}" "$BIN/droidhid" "$@"
 }
 # Chrome's devtools socket, forwarded once per device to a local port.
 cdp_port() {
@@ -31,14 +31,14 @@ webapp_in_front() {
   local top; top=$(ash dumpsys activity activities | awk '/topResumedActivity/ && !f { print; f = 1 }')
   [[ "$top" == *webapps.* || "$top" == *WebApk* ]] && echo 1 || echo 0
 }
-web() { MOBILE_WEBAPP=$(webapp_in_front) MOBILE_CDP_PORT="$(cdp_port)" "$ROOT/bin/droidweb" "$@"; }
+web() { MOBILE_WEBAPP=$(webapp_in_front) MOBILE_CDP_PORT="$(cdp_port)" "$BIN/droidweb" "$@"; }
 screenshot() { adb exec-out screencap -p > "$1"; }
 frame_shot() {   # no artwork for emulator skins: a plain body, with the screen's corners and cutout as reported
   [[ "${MOBILE_FRAME:-1}" == 1 ]] || return 0
   local d r=0 spec=; d=$(ash 'dumpsys window displays')
   [[ $d =~ TopLeft,\ radius=([0-9]+) ]] && r=${BASH_REMATCH[1]}
   [[ $d =~ cutoutSpec=\{([^\}]*) ]] && spec=${BASH_REMATCH[1]}
-  "$ROOT/bin/media" bezel "$1" "$1" "$MOBILE_ORIENT" "${MOBILE_PANEL%x*}" "$SCALE" "$r" "$spec" >/dev/null || true
+  "$BIN/media" bezel "$1" "$1" "$MOBILE_ORIENT" "${MOBILE_PANEL%x*}" "$SCALE" "$r" "$spec" >/dev/null || true
 }
 # The accessibility tree, one element per line; nothing when uiautomator can't dump it (it fails while the
 # screen animates). Read only after a dump that worked, never an earlier one left on the device.
@@ -189,7 +189,7 @@ cmd_network() {   # held by a background DevTools session on the page and its se
   local profile pid; profile=$(network_profile "${1:-}"); pid=$(state_get network)
   if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi; state_rm network
   [[ "$profile" == online ]] && { echo online; return; }
-  MOBILE_WEBAPP=$(webapp_in_front) MOBILE_CDP_PORT="$(cdp_port)" nohup "$ROOT/bin/droidweb" network $profile > "$(state_file network.log)" 2>&1 &
+  MOBILE_WEBAPP=$(webapp_in_front) MOBILE_CDP_PORT="$(cdp_port)" nohup "$BIN/droidweb" network $profile > "$(state_file network.log)" 2>&1 &
   state_set network "$!"
   # It prints the page and workers it holds once attached, or why it could not.
   for _ in $(seq 50); do [[ -s "$(state_file network.log)" ]] && break; sleep 0.2; done

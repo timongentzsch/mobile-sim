@@ -5,7 +5,7 @@ THROTTLE_PORT=8900     # `network`: the throttled origin, http://localhost:8900/
 img_size() { sips -g pixelWidth -g pixelHeight "$1" | awk '/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { print w, h }'; }
 
 platform_init() {
-  use_device "$(booted_ios)" "no booted iOS simulator (mobile ios boot \"iPhone 18 Pro Max\")"
+  use_device "$(booted_ios)" "no booted iOS simulator (mobile ios devices, then mobile ios boot NAME)"
   build simhid; build simweb; build media; build_simdev
   # iPhone Duo: on the inner screen (after `hinge`), touches go to its digitizer (target 3) in its own
   # coordinates and screenshots/recordings default to display 3.
@@ -16,8 +16,8 @@ platform_init() {
 }
 # simdev runs inside the simulator; signed with the entitlement SpringBoard's display service checks.
 build_simdev() {
-  local bin="$ROOT/bin/simdev" src="$ROOT/swift/simdev"
-  stale simdev "$src"/* || return 0
+  local bin="$BIN/simdev" src="$ROOT/swift/simdev"
+  [[ -x "$bin" ]] && return 0
   xcrun -sdk iphonesimulator clang -fobjc-arc -O2 -arch arm64 -mios-simulator-version-min=17.0 -framework Foundation -framework CoreMotion \
     -Wl,-sectcreate,__TEXT,__entitlements,"$src/simdev.entitlements" "$src/main.m" -o "$bin" && codesign -f -s - "$bin" 2>/dev/null \
     || die "failed to build simdev"
@@ -26,10 +26,10 @@ hid() {
   # While recording, contacts are logged next to the video (touch indicators on sheets/GIFs).
   local rec file; rec=$(state_get rec)
   if [[ -n "$rec" ]]; then file="${rec#* }"; export MOBILE_TOUCHLOG="${file%.*}.touches"; fi
-  "$ROOT/bin/simhid" "$@"
+  "$BIN/simhid" "$@"
 }
-web() { MOBILE_INSPECTOR="$(xcrun simctl getenv "$MOBILE_DEVICE" RWI_LISTEN_SOCKET 2>/dev/null)" "$ROOT/bin/simweb" "$@"; }   # its inspector socket
-dev() { xcrun simctl spawn "$MOBILE_DEVICE" "$ROOT/bin/simdev" "$@"; }
+web() { MOBILE_INSPECTOR="$(xcrun simctl getenv "$MOBILE_DEVICE" RWI_LISTEN_SOCKET 2>/dev/null)" "$BIN/simweb" "$@"; }   # its inspector socket
+dev() { xcrun simctl spawn "$MOBILE_DEVICE" "$BIN/simdev" "$@"; }
 framed() { [[ "${MOBILE_FRAME:-1}" == 1 && "$DISPLAY_ID" == 1 ]]; }   # frame artwork exists for the main display
 # $2: another display than the live one, or the live one without the frame's corner mask.
 screenshot() { xcrun simctl io "$MOBILE_DEVICE" screenshot --display="${2:-$DISPLAY_ID}" $([[ -z "${2:-}" ]] && framed && echo --mask=alpha) "$1" >/dev/null 2>&1; }
@@ -49,7 +49,7 @@ frame_shot() {
   if { (( w > h )) && [[ "$o" != landscape-* ]]; } || { (( w <= h )) && [[ "$o" == landscape-* ]]; }; then
     o=$(ui_orient "$w" "$h"); state_set "orient.$SCREEN" "$o"; export MOBILE_ORIENT="$o"
   fi
-  framed && "$ROOT/bin/media" frame "$1" "$1" "$(hid chrome)" "$o" "$(hid scale)" >/dev/null || true
+  framed && "$BIN/media" frame "$1" "$1" "$(hid chrome)" "$o" "$(hid scale)" >/dev/null || true
 }
 screen_text() {   # Vision OCR: iOS has no element tree for other apps
   local f; f=$(state_file ocr.png); SCALE=$(hid scale)
@@ -111,7 +111,7 @@ cmd_hinge() {
   local f w h o dark; f=$(state_file hinge.png)
   for _ in $(seq 12); do
     sleep 0.5; screenshot "$f" 1
-    "$ROOT/bin/media" black "$f" && dark=1 || dark=0
+    "$BIN/media" black "$f" && dark=1 || dark=0
     (( dark == ($(awk -v a="$1" 'BEGIN { print (a > 90) }')) )) && break
   done
   if (( dark )); then
@@ -275,7 +275,7 @@ cmd_network() {   # iOS 27.2's inspector can't throttle, so a local proxy shapes
   if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then   # one proxy, so the origin stays the same across profiles
     [[ -n "${2:-}" ]] || die "network PROFILE DEV_PORT: the first call puts the dev server on DEV_PORT behind http://localhost:$THROTTLE_PORT/"
     build throttle
-    nohup "$ROOT/bin/throttle" "$THROTTLE_PORT" "$2" "$(state_file throttle.mode)" > "$(state_file throttle.log)" 2>&1 &
+    nohup "$BIN/throttle" "$THROTTLE_PORT" "$2" "$(state_file throttle.mode)" > "$(state_file throttle.log)" 2>&1 &
     pid=$!; sleep 0.3   # a port in use ends the proxy at once
     kill -0 "$pid" 2>/dev/null || die "$(cat "$(state_file throttle.log)")"; state_set throttle "$pid"
   fi

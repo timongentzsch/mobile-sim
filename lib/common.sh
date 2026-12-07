@@ -7,7 +7,10 @@
 #   screen_text          visible text: "label<TAB>x y" in points
 # and its own cmd_* functions. Coordinates are points everywhere (iOS points, Android dp = CSS px).
 
-STATE_DIR="${TMPDIR:-/tmp}/mobile-sim"; mkdir -p "$STATE_DIR" "$ROOT/bin"   # bin/ is not in git: helpers are built on first use
+# Helpers are built on first use into a per-user cache, a folder per version of swift/ (a source change builds
+# anew), so the skill's own folder can be read-only.
+BIN="${XDG_CACHE_HOME:-$HOME/Library/Caches}/mobile-sim/$(cat "$ROOT"/swift/*/* | cksum | cut -d" " -f1)"
+STATE_DIR="${TMPDIR:-/tmp}/mobile-sim"; mkdir -p "$STATE_DIR" "$BIN"
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 ADB="$SDK/platform-tools/adb"; [[ -x "$ADB" ]] || ADB=$(command -v adb || true)
 SHOT_SIZE=700          # default longest side of `shot`
@@ -35,12 +38,10 @@ use_device() {
   export MOBILE_DEVICE
 }
 
-# True when bin/NAME is missing or older than one of its sources.
-stale() { local bin="$ROOT/bin/$1" src; shift; [[ -x "$bin" ]] || return 0; for src; do [[ "$src" -nt "$bin" ]] && return 0; done; return 1; }
-# Builds bin/NAME from swift/shared/*.swift + swift/NAME/main.swift when stale.
+# Builds $BIN/NAME from swift/shared/*.swift + swift/NAME/main.swift unless it is there.
 build() {
-  stale "$1" "$ROOT/swift/shared/"*.swift "$ROOT/swift/$1/"* || return 0
-  xcrun swiftc -O -suppress-warnings -o "$ROOT/bin/$1" "$ROOT/swift/shared/"*.swift "$ROOT/swift/$1/main.swift" >/dev/null || die "failed to build $1"
+  [[ -x "$BIN/$1" ]] && return 0
+  xcrun swiftc -O -suppress-warnings -o "$BIN/$1" "$ROOT/swift/shared/"*.swift "$ROOT/swift/$1/main.swift" >/dev/null || die "failed to build $1"
 }
 
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
@@ -49,7 +50,7 @@ json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 page_args() { ARGS=("$@"); if [[ "${1:-}" == -p ]]; then export MOBILE_PAGE="${2:?-p MATCH}"; ARGS=("${@:3}"); fi; }
 
 # Text in a screenshot by OCR, as screen_text prints it (pixels to points: $SCALE).
-ocr_text() { "$ROOT/bin/media" text "$1" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'; }
+ocr_text() { "$BIN/media" text "$1" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'; }
 # Text on screen -> centre of the first match ("x y"): exact (case-insensitive) first, then substring
 # unless $2 is "exact". Lines are "label<TAB>x y".
 find_text() {
@@ -192,7 +193,7 @@ cmd_shot() {
   screenshot "$out"; sips -Z "${1:-$SHOT_SIZE}" "$out" >/dev/null
   # Inside a gesture's `run` step the fingers down are known: mark them on request.
   if [[ "${MOBILE_SHOW_TOUCHES:-}" == 1 && -n "${MOBILE_TOUCHES:-}" ]]; then
-    "$ROOT/bin/media" mark "$out" "$out" "$MOBILE_SCREEN" "$MOBILE_TOUCHES" >/dev/null
+    "$BIN/media" mark "$out" "$out" "$MOBILE_SCREEN" "$MOBILE_TOUCHES" >/dev/null
   fi
   frame_shot "$out"; sips -Z "${1:-$SHOT_SIZE}" "$out" >/dev/null; echo "$out"
 }
@@ -212,5 +213,5 @@ cmd_record() {
   esac
 }
 wait_exit() { for _ in $(seq 100); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.2; done; return 1; }   # up to 20 s
-cmd_sheet() { "$ROOT/bin/media" sheet "${1:?sheet VIDEO [frames] [start] [end]}" "${1%.*}-sheet.png" "${@:2}"; }
-cmd_gif() { "$ROOT/bin/media" gif "${1:?gif VIDEO [fps] [width] [start] [end]}" "${1%.*}.gif" "${@:2}"; }
+cmd_sheet() { "$BIN/media" sheet "${1:?sheet VIDEO [frames] [start] [end]}" "${1%.*}-sheet.png" "${@:2}"; }
+cmd_gif() { "$BIN/media" gif "${1:?gif VIDEO [fps] [width] [start] [end]}" "${1%.*}.gif" "${@:2}"; }

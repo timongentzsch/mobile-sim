@@ -89,10 +89,9 @@ swift/<helper>/   simhid    iOS input over XPC to dtuhidd
                   throttle  iOS network proxy
                   droidhid  Android touch through the emulator console
                   droidweb  Chrome DevTools
-bin/              built helpers (not in git; rebuilt when a source is newer)
 ```
 
-State lives in `$TMPDIR/mobile-sim/`, per device (`<device>.shot.png`, `<device>.rec`, …), so sessions on different devices don't overwrite each other.
+State lives in `$TMPDIR/mobile-sim/`, per device (`<device>.shot.png`, `<device>.rec`, …), so sessions on different devices don't overwrite each other. Built helpers live in `~/Library/Caches/mobile-sim/<checksum of swift/>/` (`$XDG_CACHE_HOME/mobile-sim/` when set), outside the skill's folder, which may be read-only.
 
 ## Limits
 
