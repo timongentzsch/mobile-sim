@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Trigger evals: does an agent load a skill for the prompts in evals/triggers.json?
 
-    python3 evals/run_triggers.py [--harness claude|codex] [--split train|test|all]
+    python3 evals/run_triggers.py [--harness claude|codex] [--split train|test|holdout|all]
                                   [--runs 3] [--jobs 3] [SKILL_DIR ...]
 
 Each SKILL_DIR holds a SKILL.md and, optionally, evals/triggers.json (default: this
@@ -174,7 +174,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("skill_dirs", nargs="*", type=Path, default=[here])
     ap.add_argument("--harness", choices=["claude", "codex"], default="claude")
-    ap.add_argument("--split", choices=["train", "test", "all"], default="all")
+    ap.add_argument("--split", choices=["train", "test", "holdout", "all"], default="all")
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--all-runs", action="store_true", help="always run --runs times")
     ap.add_argument("--jobs", type=int, default=3, help="sessions at once")
@@ -230,7 +230,7 @@ def main():
         print(f"{ok} {r['skill']:<13} {r['split']:<5} want={'T' if r['should_trigger'] else '-'} "
               f"{r['hits']}/{r['runs']}  {r['query'][:80]}")
     for name in candidates:
-        for split in ("train", "test"):
+        for split in ("train", "test", "holdout"):
             sel = [r for r in rows if r["skill"] == name and r["split"] == split and r["runs"]]
             if sel:
                 p, rc, ok, n = score(sel)

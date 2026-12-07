@@ -100,6 +100,36 @@
    "query": "lighthouse mobile score dropped from 92 to 60 after the last release, find out which bundle got bigger",
    "should_trigger": false,
    "split": "train"
+  },
+  {
+   "query": "take a screenshot of the Settings app on the iPhone simulator in dark mode with the largest text size",
+   "should_trigger": true,
+   "split": "holdout"
+  },
+  {
+   "query": "in the android emulator, long-press a message in the chat app and check that the copy/reply menu actually comes up",
+   "should_trigger": true,
+   "split": "holdout"
+  },
+  {
+   "query": "the sticky header slides under the notch when the iPhone is in landscape, can you have a look",
+   "should_trigger": true,
+   "split": "holdout"
+  },
+  {
+   "query": "add touch-action: none to the drawing canvas so pinching doesn't zoom the page, and write the pointer event handlers for two-finger zoom",
+   "should_trigger": false,
+   "split": "holdout"
+  },
+  {
+   "query": "print a QR code for the dev server so I can scan it and open the app on my phone",
+   "should_trigger": false,
+   "split": "holdout"
+  },
+  {
+   "query": "write an XCUITest that swipes through the four onboarding pages and asserts the Get Started button appears",
+   "should_trigger": false,
+   "split": "holdout"
   }
  ]
 }
