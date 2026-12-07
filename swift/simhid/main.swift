@@ -142,25 +142,17 @@ let touched = runTouchCommand(screen, settle: { barrier() }) { a, b, phase, edge
 }
 
 // MARK: buttons, keyboard, device state
-/// US keyboard: character -> (HID usage, shift).
+/// US keyboard: character -> (HID usage, shift). Each row: the first key's usage, its keys in usage order, and
+/// the same keys shifted.
+let keyRows: [(UInt64, String, String)] = [(4, "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+  (30, "1234567890", "!@#$%^&*()"), (40, "\n", ""), (43, "\t ", ""), (45, "-=[]\\", "_+{}|"), (51, ";'`,./", ":\"~<>?")]
 func usage(_ c: Character) -> (UInt64, Bool)? {
-  if let a = c.asciiValue {
-    switch a {
-    case 97...122: return (UInt64(a - 97 + 4), false)   // a-z
-    case 65...90: return (UInt64(a - 65 + 4), true)     // A-Z
-    case 49...57: return (UInt64(a - 49 + 30), false)   // 1-9
-    case 48: return (39, false)                         // 0
-    default: break
+  for (first, plain, shifted) in keyRows {
+    for (keys, shift) in [(plain, false), (shifted, true)] {
+      if let i = keys.firstIndex(of: c) { return (first + UInt64(keys.distance(from: keys.startIndex, to: i)), shift) }
     }
   }
-  let table: [Character: (UInt64, Bool)] = [
-    "\n": (40, false), "\t": (43, false), " ": (44, false), "-": (45, false), "_": (45, true), "=": (46, false), "+": (46, true),
-    "[": (47, false), "{": (47, true), "]": (48, false), "}": (48, true), "\\": (49, false), "|": (49, true),
-    ";": (51, false), ":": (51, true), "'": (52, false), "\"": (52, true), "`": (53, false), "~": (53, true),
-    ",": (54, false), "<": (54, true), ".": (55, false), ">": (55, true), "/": (56, false), "?": (56, true),
-    "!": (30, true), "@": (31, true), "#": (32, true), "$": (33, true), "%": (34, true), "^": (35, true),
-    "&": (36, true), "*": (37, true), "(": (38, true), ")": (39, true)]
-  return table[c]
+  return nil
 }
 func key(_ code: UInt64, shift: Bool = false) {
   if shift { send("IndigoKeyboardButtonEvent", keyboard(225, 1)) }
