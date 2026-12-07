@@ -6,13 +6,11 @@
 // appium/appium-remote-debugger (lib/rpc).
 //
 //   pages · eval [-p MATCH] JS · console [-p MATCH] [sec] · perf [-p MATCH] [sec] · reload · net [-p MATCH] [sec] [reload] · clearcookies
-// MATCH picks a page by URL or title substring; default: the page on screen. Device: MOBILE_DEVICE (UDID).
+// MATCH picks a page by URL or title substring (default: MOBILE_PAGE, else the page on screen). Device: MOBILE_DEVICE (UDID).
 import Foundation
 
-guard let cmd = args.first, let udid = env["MOBILE_DEVICE"] else { die("usage: MOBILE_DEVICE=UDID simweb pages|eval|console|perf|reload|net ...") }
-var params = Array(args.dropFirst())
-var match: String?
-if let i = params.firstIndex(of: "-p"), i + 1 < params.count { match = params[i + 1]; params.removeSubrange(i...(i + 1)) }
+guard let cmd = args.first, let udid = env["MOBILE_DEVICE"] else { die("usage: MOBILE_DEVICE=UDID simweb pages|eval|console|perf|reload|net|clearcookies ...") }
+let (match, params) = pageArguments()
 
 // MARK: socket
 func socketPath() -> String {
@@ -65,7 +63,6 @@ func addListing(_ arg: [String: Any]) {
   let app = arg["WIRApplicationIdentifierKey"] as? String ?? ""
   pages.removeAll { $0.app == app }
   for (_, p) in arg["WIRListingKey"] as? [String: [String: Any]] ?? [:] {
-    // Pages only (WIRTypeWebPage, …); iOS 27.2 lists no service workers.
     let t = p["WIRTypeKey"] as? String ?? ""
     // Pages, and service workers where the runtime lists them (iOS 27.2 doesn't); nothing else.
     let worker = t.contains("ServiceWorker")
@@ -78,20 +75,25 @@ func addListing(_ arg: [String: Any]) {
 rpc("_rpc_reportIdentifier:", ["WIRConnectionIdentifierKey": connID])
 var deadline = Date().addingTimeInterval(1.5)
 var asked = Set<String>()
-while let (sel, arg) = receive(until: deadline) {
+/// Applications and their pages as webinspectord reports them; returns how long to keep listening.
+func handleListing(_ sel: String, _ arg: [String: Any]) -> TimeInterval? {
   switch sel {
   case "_rpc_reportConnectedApplicationList:", "_rpc_applicationConnected:", "_rpc_applicationUpdated:":
     let list = (arg["WIRApplicationDictionaryKey"] as? [String: [String: Any]]) ?? [(arg["WIRApplicationIdentifierKey"] as? String ?? ""): arg]
     for (id, info) in list where !id.isEmpty {
       apps[id] = (info["WIRApplicationNameKey"] as? String ?? id, (info["WIRIsApplicationActiveKey"] as? Int ?? 0) != 0)
+      pages = pages.map { $0.app == id ? Page(app: $0.app, appName: apps[id]!.name, id: $0.id, url: $0.url, title: $0.title, active: apps[id]!.active, worker: $0.worker) : $0 }
       if asked.insert(id).inserted { rpc("_rpc_forwardGetListing:", ["WIRApplicationIdentifierKey": id, "WIRConnectionIdentifierKey": connID]) }
     }
-    deadline = Date().addingTimeInterval(1.0)
+    return 1.0
   case "_rpc_applicationSentListing:":
     addListing(arg)
-    deadline = Date().addingTimeInterval(0.4)
-  default: break
+    return 0.4
+  default: return nil
   }
+}
+while let (sel, arg) = receive(until: deadline) {
+  if let more = handleListing(sel, arg) { deadline = Date().addingTimeInterval(more) }
 }
 // Right after a boot webinspectord lists pages late: keep asking for up to 12 s before giving up.
 let giveUp = Date().addingTimeInterval(12)
@@ -100,6 +102,18 @@ while pages.isEmpty, Date() < giveUp {
   while let (sel, arg) = receive(until: Date().addingTimeInterval(1)), sel == "_rpc_applicationSentListing:" || pages.isEmpty {
     if sel == "_rpc_applicationSentListing:" { addListing(arg) }
     if !pages.isEmpty { break }
+  }
+}
+// A web app just opened from the Home Screen connects and lists its page a moment after it shows; meanwhile
+// only background pages are known, and a Safari tab behind it still says "visible". With no MATCH and no
+// loaded page of the app in front, wait up to 5 s for one rather than pick a page that is not on screen.
+// A page still at about:blank is one that is starting to load: wait for its address too.
+func ready(_ p: Page) -> Bool { p.active && !p.worker && !p.url.isEmpty && p.url != "about:blank" }
+if match == nil, cmd != "pages", !pages.contains(where: ready) {
+  let until = Date().addingTimeInterval(5)
+  while Date() < until, !pages.contains(where: ready) {
+    for (id, a) in apps where a.active { rpc("_rpc_forwardGetListing:", ["WIRApplicationIdentifierKey": id, "WIRConnectionIdentifierKey": connID]) }
+    while let (sel, arg) = receive(until: Date().addingTimeInterval(0.5)) { _ = handleListing(sel, arg) }
   }
 }
 pages.sort { ($0.active ? 0 : 1, $0.app, $0.id) < ($1.active ? 0 : 1, $1.app, $1.id) }
@@ -256,10 +270,7 @@ case "perf":
   _ = call("Timeline.stop")
   func stat(_ xs: [Double]) -> String { xs.isEmpty ? "n/a" : String(format: "avg %.1f%%  max %.1f%%", xs.reduce(0, +) / Double(xs.count), xs.max()!) }
   out("cpu (web process)  \(stat(cpu))   main thread \(stat(mainThread))   samples \(cpu.count)")
-  if !frames.isEmpty {
-    out(String(format: "frames %d (%.0f/s)  avg %.1f ms  max %.1f ms  over 16.7 ms: %d", frames.count, Double(frames.count) / secs,
-               frames.reduce(0, +) / Double(frames.count), frames.max()!, frames.filter { $0 > 16.7 }.count))
-  }
+  if !frames.isEmpty { out(frameSummary(frames, seconds: secs)) }
   if work.isEmpty { out("work: none (page idle)") }
   for (type, w) in work.sorted(by: { ($0.value.ms, $0.value.count) > ($1.value.ms, $1.value.count) }).prefix(10) {
     out(String(format: "  %@  %d× (%.0f/s)  total %.1f ms  max %.2f ms", type as NSString, w.count, Double(w.count) / secs, w.ms, w.maxMs))
@@ -273,37 +284,16 @@ case "net":
   // Request log: every load the page makes, with where the response came from (network, memory/disk
   // cache, service worker), status, size and time. "reload" as an argument reloads first (a full load).
   let secs = Double(params.first(where: { Double($0) != nil }) ?? "3") ?? 3
-  var reqs: [String: NetRequest] = [:], order: [String] = []
+  var log = NetLog()
   let previous = onEvent
   onEvent = { method, params in
-    let id = params["requestId"] as? String ?? ""
-    switch method {
-    case "Network.requestWillBeSent":
-      if reqs[id] == nil { order.append(id) }
-      var r = reqs[id] ?? NetRequest()
-      r.url = (params["request"] as? [String: Any])?["url"] as? String ?? ""; r.type = params["type"] as? String ?? ""
-      r.start = params["timestamp"] as? Double ?? 0; reqs[id] = r
-    case "Network.responseReceived":
-      let resp = params["response"] as? [String: Any] ?? [:]
-      reqs[id]?.status = resp["status"] as? Int ?? 0; reqs[id]?.source = resp["source"] as? String ?? ""
-      if let t = params["type"] as? String { reqs[id]?.type = t }
-    case "Network.requestServedFromMemoryCache":
-      if reqs[id] == nil { order.append(id); reqs[id] = NetRequest() }
-      let res = params["resource"] as? [String: Any] ?? [:]
-      reqs[id]?.url = res["url"] as? String ?? ""; reqs[id]?.source = "memory-cache"; reqs[id]?.status = 200
-    case "Network.loadingFinished":
-      reqs[id]?.end = params["timestamp"] as? Double ?? 0
-      reqs[id]?.bytes = ((params["metrics"] as? [String: Any])?["responseBodyBytesReceived"] as? Int) ?? 0
-    case "Network.loadingFailed":
-      reqs[id]?.end = params["timestamp"] as? Double ?? 0; reqs[id]?.error = params["errorText"] as? String ?? "failed"
-    default: break
-    }
+    log.record(method, params)
     previous(method, params)
   }
   _ = call("Page.enable"); _ = call("Network.enable")
   if params.contains("reload") { command("Page.reload", ["ignoreCache": false]) }
   pump(until: Date().addingTimeInterval(secs))
-  printRequests(order, reqs, pageURL: page.url, seconds: secs)
+  log.print(pageURL: page.url, seconds: secs)
 case "reload":
   _ = call("Page.reload", ["ignoreCache": true])
   out("reloaded \(page.url)")

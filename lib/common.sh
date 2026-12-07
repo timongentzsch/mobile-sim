@@ -9,9 +9,9 @@
 
 STATE_DIR="${TMPDIR:-/tmp}/mobile-sim"; mkdir -p "$STATE_DIR" "$ROOT/bin"   # bin/ is not in git: helpers are built on first use
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+ADB="$SDK/platform-tools/adb"; [[ -x "$ADB" ]] || ADB=$(command -v adb || true)
 SHOT_SIZE=700          # default longest side of `shot`
 TEXT_SETTLE=0.3        # seconds between the two reads that must agree before tapping text
-THROTTLE_PORT=8900     # iOS `network`: the throttled origin, http://localhost:8900/
 
 die() { echo "mobile: $*" >&2; exit 1; }
 
@@ -20,6 +20,20 @@ state_file() { echo "$STATE_DIR/$MOBILE_DEVICE.$1"; }
 state_get() { cat "$(state_file "$1")" 2>/dev/null || echo "${2:-}"; }
 state_set() { echo "$2" > "$(state_file "$1")"; }
 state_rm() { rm -f "$(state_file "$1")"; }
+
+# What is running, one device per line, its id first: booted simulators ("UDID  name"), connected Android devices.
+booted_ios() { xcrun simctl list devices booted 2>/dev/null | sed -nE 's/^ *(.*) \(([0-9A-F-]{36})\) \(Booted\).*/\2  \1/p'; }
+android_devices() { if [[ -n "$ADB" ]]; then "$ADB" devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print $1 }'; fi; }
+# MOBILE_DEVICE, else the only device of the list in $1 ($2: what to say when there is none). With several it
+# stops and lists them: another session may be driving one.
+use_device() {
+  if [[ -z "${MOBILE_DEVICE:-}" ]]; then
+    [[ -n "$1" ]] || die "$2"
+    [[ "$1" != *$'\n'* ]] || die "several devices are running: pick one with MOBILE_DEVICE=ID"$'\n'"$(sed 's/^/  /' <<< "$1")"
+    MOBILE_DEVICE="${1%% *}"
+  fi
+  export MOBILE_DEVICE
+}
 
 # Builds bin/NAME from swift/shared/*.swift + swift/NAME/ when missing or older than its sources.
 build() {
@@ -33,11 +47,13 @@ build() {
   done
 }
 
-img_size() { sips -g pixelWidth -g pixelHeight "$1" | awk '/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { print w, h }'; }
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
-# Splits an optional leading "-p MATCH" into PAGE_ARGS (for web commands); the rest stays in ARGS.
-page_args() { PAGE_ARGS=(); ARGS=("$@"); if [[ "${1:-}" == -p ]]; then PAGE_ARGS=(-p "$2"); ARGS=("${@:3}"); fi; }
+# Web commands: an optional leading "-p MATCH" becomes MOBILE_PAGE, the page every later `web` call of this
+# command picks (the web helper's default -p); the other arguments go to ARGS.
+page_args() { ARGS=("$@"); if [[ "${1:-}" == -p ]]; then export MOBILE_PAGE="${2:?-p MATCH}"; ARGS=("${@:3}"); fi; }
 
+# Text in a screenshot by OCR, as screen_text prints it (pixels to points: $SCALE).
+ocr_text() { "$ROOT/bin/media" text "$1" | awk -F'\t' -v k="$SCALE" '{ split($2, b, " "); printf "%s\t%d %d\n", $1, b[1] / k, b[2] / k }'; }
 # Text on screen -> centre of the first match ("x y"): exact (case-insensitive) first, then substring
 # unless $2 is "exact". Lines are "label<TAB>x y".
 find_text() {
@@ -45,18 +61,40 @@ find_text() {
     tolower($1) == tolower(q) && !e { e = $2 } index(tolower($1), tolower(q)) && !s { s = $2 }
     END { if (e) print e; else if (m != "exact" && s) print s }'
 }
-# Taps a label once it is on screen and still (two reads agree), waiting up to $2 seconds; when time is up the
-# latest read is used.
-tap_text() {
-  local want="$1" mode="${3:-}" hit last="" end=$((SECONDS + ${2%.*}))
+# The first of LABELs on screen within SECS, as "label<TAB>x y". MODE: exact (the whole label, any case), native
+# (exact, and only the platform's own controls: native_text, Android), else substrings too. Never fatal: status 1
+# when none showed.
+wait_text() {
+  local end=$((SECONDS + ${1%.*})) mode="$2" read=screen_text text l hit; shift 2
+  if [[ "$mode" == native ]]; then read=native_text; mode=exact; fi
   while :; do
-    hit=$(screen_text | find_text "$want" "$mode")
+    text=$($read)
+    for l in "$@"; do hit=$(find_text "$l" "$mode" <<< "$text"); [[ -z "$hit" ]] || { printf '%s\t%s\n' "$l" "$hit"; return; }; done
+    (( SECONDS < end )) || return 1
+    sleep "$TEXT_SETTLE"
+  done
+}
+# Taps the first of LABELs once it is on screen and still (two reads agree), waiting up to SECS (MODE as
+# wait_text); when time is up the latest read is used.
+tap_text() {
+  local end=$((SECONDS + ${1%.*})) mode="$2" hit last=""; shift 2
+  while :; do
+    hit=$(wait_text 0 "$mode" "$@") || hit=""
     [[ -n "$hit" && "$hit" == "$last" ]] && break
-    if (( SECONDS >= end )); then [[ -n "$hit" ]] && break; die "no \"$want\" on screen (try: text)"; fi
+    if (( SECONDS >= end )); then [[ -n "$hit" ]] && break; die "no $(printf '"%s" or ' "$@" | sed 's/ or $//') on screen (try: text)"; fi
     last="$hit"; sleep "$TEXT_SETTLE"
   done
   sleep "$TEXT_SETTLE"   # a still frame can come a moment before a sheet accepts touches
-  hid tap $hit >/dev/null && echo "tap $hit (\"$want\")"
+  hid tap ${hit#*$'\t'} >/dev/null && echo "tap ${hit#*$'\t'} (\"${hit%%$'\t'*}\")"
+}
+# Asks the page in front for notification permission (as a user gesture) and answers the prompt; prints the
+# permission. Asks unless granted: iOS reports "denied" for a web app that never asked.
+ask_notifications() {
+  if [[ "$(web eval "Notification.permission")" != granted ]]; then
+    web eval "Notification.requestPermission(); 'asked'" >/dev/null
+    tap_text 8 exact Allow >/dev/null; sleep 1   # the page sees the answer a moment after the prompt closes
+  fi
+  web eval "Notification.permission"
 }
 
 # JavaScript used on both platforms.
@@ -75,7 +113,6 @@ JS_PAGE_TIMING="(() => { const n = performance.getEntriesByType('navigation')[0]
   return 'page (ms) ' + JSON.stringify({ttfb: Math.round(n.responseStart || 0), domContentLoaded: Math.round(n.domContentLoadedEventEnd || 0),
     load: Math.round(n.loadEventEnd || 0), fcp: fcp ? Math.round(fcp.startTime) : null, resources: r.length,
     transferKB: Math.round(r.reduce((s, e) => s + (e.transferSize || 0), 0) / 1024), domNodes: document.getElementsByTagName('*').length}) })()"
-JS_STANDALONE="matchMedia('(display-mode: standalone)').matches"
 # `frames`: a jank timeline from requestAnimationFrame — frames longer than $1 ms with their start time, touches
 # and in-page route changes. Kept in the page until `frames stop` (a reload ends it).
 js_frames_start() {
@@ -97,19 +134,19 @@ JS_FRAMES_STOP="window.__mobileFrames ? (() => { const r = __mobileFrames.stop()
 for c in tap doubletap swipe pinch rotate twofinger edge; do eval "cmd_$c() { hid $c \"\$@\"; }"; done
 cmd_gesture() { export PATH="$ROOT:$PATH"; hid gesture "$@"; }   # `run` steps can call `mobile` (this device: MOBILE_DEVICE)
 for c in pages eval console reload net; do eval "cmd_$c() { web $c \"\$@\"; }"; done
-cmd_perf() { page_args "$@"; web perf ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "${ARGS[@]}"; web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$JS_PAGE_TIMING"; }
+cmd_perf() { web perf "$@"; page_args "$@"; web eval "$JS_PAGE_TIMING"; }
 cmd_frames() {
   page_args "$@"; local act="${ARGS[0]:-}" ms="${ARGS[1]:-40}"
   case "$act" in
-    start) [[ "$ms" =~ ^[0-9]+$ ]] || die "frames [-p MATCH] start [MS]"; web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$(js_frames_start "$ms")" ;;
-    stop) web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$JS_FRAMES_STOP" ;;
+    start) [[ "$ms" =~ ^[0-9]+$ ]] || die "frames [-p MATCH] start [MS]"; web eval "$(js_frames_start "$ms")" ;;
+    stop) web eval "$JS_FRAMES_STOP" ;;
     *) die "frames [-p MATCH] start [MS] | stop" ;;
   esac
 }
 cmd_sw() {
   page_args "$@"; local act="${ARGS[0]:-list}"
   [[ "$act" =~ ^(list|update|unregister)$ ]] || die "sw [-p MATCH] [list|update|unregister]"
-  web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "$(js_service_workers "$act")"
+  web eval "$(js_service_workers "$act")"
 }
 cmd_tapel() {
   # A real touch at the element's centre. Browser toolbars move the page on screen, so each tap checks itself:
@@ -119,7 +156,7 @@ cmd_tapel() {
   sel=$(json_escape "${ARGS[0]:?tapel [-p MATCH] SELECTOR}")
   read -r ox oy <<< "$(state_get origin "0 0")"
   for attempt in 1 2 3; do
-    xy=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "(() => { const e = document.querySelector(\"$sel\"); if (!e) return 'none';
+    xy=$(web eval "(() => { const e = document.querySelector(\"$sel\"); if (!e) return 'none';
       if ($attempt == 1) e.scrollIntoView({block: 'center'});
       const r = e.getBoundingClientRect(), v = visualViewport, opts = {capture: true, passive: false};
       const types = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click'];
@@ -137,7 +174,7 @@ cmd_tapel() {
     hid tap "$tx" "$ty"
     # Waits for the touch to arrive (the simulator can take longer than a fixed pause: a late tap
     # read as a miss, was retried elsewhere, and the first one then hit the element anyway).
-    hit=$(web eval ${PAGE_ARGS[@]+"${PAGE_ARGS[@]}"} "for (let i = 0; i < 50 && !window.__mobileHit; i++) await new Promise(r => setTimeout(r, 20));
+    hit=$(web eval "for (let i = 0; i < 50 && !window.__mobileHit; i++) await new Promise(r => setTimeout(r, 20));
       const h = window.__mobileHit; delete window.__mobileHit; window.__mobileDone?.(); return h ? h.map(Math.round).join(' ') : 'none'")
     if [[ "$hit" == none ]]; then ox=0; oy=0; continue; fi   # landed on browser chrome: retry from no offset
     read -r ok hx hy <<< "$hit"; ox=$((tx - hx)); oy=$((ty - hy)); state_set origin "$ox $oy"
@@ -153,7 +190,7 @@ network_profile() {
   esac
 }
 cmd_text() { screen_text; }
-cmd_taptext() { tap_text "${1:?taptext LABEL [waitSec] [exact]}" "${2:-0}" "${3:-}"; }
+cmd_taptext() { tap_text "${2:-0}" "${3:-}" "${1:?taptext LABEL [waitSec] [exact]}"; }
 cmd_shot() {
   local out; out=$(state_file shot.png)
   screenshot "$out"; sips -Z "${1:-$SHOT_SIZE}" "$out" >/dev/null
@@ -163,5 +200,21 @@ cmd_shot() {
   fi
   frame_shot "$out"; sips -Z "${1:-$SHOT_SIZE}" "$out" >/dev/null; echo "$out"
 }
+# A platform's record_begin FILE starts its recorder in the background and stores "PID FILE" as the rec state;
+# record_end PID FILE stops it and leaves FILE complete.
+cmd_record() {
+  local rec; rec=$(state_get rec)
+  case "${1:-}" in
+    start)
+      [[ -z "$rec" ]] || die "already recording (${rec#* })"
+      local file="${2:-$(state_file "rec-$(date +%H%M%S).mp4")}"
+      record_begin "$file"; echo "recording $file" ;;
+    stop)
+      [[ -n "$rec" ]] || die "not recording"
+      state_rm rec; record_end "${rec%% *}" "${rec#* }"; echo "${rec#* }" ;;
+    *) die "record start [FILE.mp4] | record stop" ;;
+  esac
+}
+wait_exit() { for _ in $(seq 100); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.2; done; return 1; }   # up to 20 s
 cmd_sheet() { "$ROOT/bin/media" sheet "${1:?sheet VIDEO [frames] [start] [end]}" "${1%.*}-sheet.png" "${@:2}"; }
 cmd_gif() { "$ROOT/bin/media" gif "${1:?gif VIDEO [fps] [width] [start] [end]}" "${1%.*}.gif" "${@:2}"; }

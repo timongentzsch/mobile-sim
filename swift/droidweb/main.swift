@@ -2,13 +2,11 @@
 // URLSessionWebSocketTask, no dependencies). The `mobile` front end forwards Chrome's devtools socket.
 //   pages · eval [-p MATCH] JS · console [-p MATCH] [sec] · reload · perf [-p MATCH] [sec]
 //   net [-p MATCH] [sec] [reload] · network PROFILE (held until killed) · push DATA · clear · clipboard [TEXT]
-// MATCH picks a page by URL or title substring; default: the visible tab. Port: MOBILE_CDP_PORT.
+// MATCH picks a page by URL or title substring (default: MOBILE_PAGE, else the visible tab). Port: MOBILE_CDP_PORT.
 import Foundation
 
 guard let cmd = args.first else { die("usage: droidweb pages|eval|console|reload|perf|net|network|push|clear|clipboard ...") }
-var params = Array(args.dropFirst())
-var match: String?
-if let i = params.firstIndex(of: "-p"), i + 1 < params.count { match = params[i + 1]; params.removeSubrange(i...(i + 1)) }
+let (match, params) = pageArguments()
 guard let port = env["MOBILE_CDP_PORT"] else { die("MOBILE_CDP_PORT not set (run through mobile)") }
 
 // MARK: targets (HTTP /json)
@@ -61,8 +59,9 @@ final class CDP {
     task.send(.string(jsonString(["id": id, "method": method, "params": params]))) { _ in }
     return id
   }
-  // Waits for the reply to `method`, delivering events meanwhile.
-  @discardableResult func call(_ method: String, _ params: [String: Any] = [:], timeout: Double = 15) -> [String: Any] {
+  // Waits for the reply to `method`, delivering events meanwhile. `probe`: a failure or timeout gives [:]
+  // instead of ending the command.
+  @discardableResult func call(_ method: String, _ params: [String: Any] = [:], timeout: Double = 15, probe: Bool = false) -> [String: Any] {
     let id = send(method, params)
     let deadline = Date().addingTimeInterval(timeout)
     while true {
@@ -74,11 +73,11 @@ final class CDP {
       lock.unlock()
       pending.forEach { onEvent($0.0, $0.1) }
       if let reply {
-        if let e = reply["error"] as? [String: Any] { die("\(method): \(e["message"] ?? e)") }
+        if let e = reply["error"] as? [String: Any] { if probe { return [:] }; die("\(method): \(e["message"] ?? e)") }
         return reply["result"] as? [String: Any] ?? [:]
       }
-      if gone { die("connection closed") }
-      if Date() > deadline { die("\(method) timed out") }
+      if gone { if probe { return [:] }; die("connection closed") }
+      if Date() > deadline { if probe { return [:] }; die("\(method) timed out") }
     }
   }
   // Delivers events for `secs` (or until `done`).
@@ -105,18 +104,28 @@ if cmd == "pages" {
 let pages = all.filter { $0.type == "page" && !$0.url.hasPrefix("chrome-native://") }
   .filter { p in match.map { p.url.localizedCaseInsensitiveContains($0) || p.title.localizedCaseInsensitiveContains($0) } ?? true }
 guard !pages.isEmpty else { die("no page\(match.map { " matching \"\($0)\"" } ?? "") (try: pages)") }
+// For choosing a tab: Chrome freezes background tabs (old ones never answer), so a short, non-fatal ask.
 func evalValue(_ c: CDP, _ js: String) -> Any? {
-  ((c.call("Runtime.evaluate", ["expression": js, "returnByValue": true])["result"] as? [String: Any])?["value"])
+  ((c.call("Runtime.evaluate", ["expression": js, "returnByValue": true], timeout: 2, probe: true)["result"] as? [String: Any])?["value"])
 }
-// Several tabs: use the one on screen.
-var page = pages[0], cdp = CDP(pages[0].ws)
+// Several tabs: use the one on screen. A tab behind an installed web app can still report itself visible, so
+// with MOBILE_WEBAPP (1: a web app's activity is in front, 0: Chrome's) the display mode must match too.
+var page = pages[0], cdp: CDP
 if pages.count > 1 {
-  for p in pages {
-    let c = CDP(p.ws)
-    if evalValue(c, "document.visibilityState") as? String == "visible" { page = p; cdp = c; break }
-    c.task.cancel()
+  // All tabs asked at once, both questions in one round trip (old tabs are frozen and never answer).
+  let want = env["MOBILE_WEBAPP"].map { $0 == "1" }
+  let conns = pages.map { CDP($0.ws) }
+  var states = [[Any]?](repeating: nil, count: pages.count)
+  let lock = NSLock()
+  DispatchQueue.concurrentPerform(iterations: pages.count) { i in
+    let v = evalValue(conns[i], "[document.visibilityState, !matchMedia('(display-mode: browser)').matches]") as? [Any]
+    lock.lock(); states[i] = v; lock.unlock()
   }
-}
+  let visible = pages.indices.filter { states[$0]?.first as? String == "visible" }
+  let pick = visible.first { want == nil || states[$0]?.last as? Bool == want } ?? visible.first ?? 0
+  page = pages[pick]; cdp = conns[pick]
+  for (i, c) in conns.enumerated() where i != pick { c.task.cancel() }
+} else { cdp = CDP(pages[0].ws) }
 let origin = URL(string: page.url).map { "\($0.scheme ?? "http")://\($0.host ?? "")" + ($0.port.map { ":\($0)" } ?? "") } ?? ""
 
 var consoleOn = false
@@ -178,10 +187,7 @@ case "perf":
   let b = metrics()
   let d = { (k: String) in (b[k] ?? 0) - (a[k] ?? 0) }
   let gaps = ((frames["result"] as? [String: Any])?["value"] as? [Double] ?? []).dropFirst()
-  if !gaps.isEmpty {
-    out(String(format: "frames %d (%.0f/s)  avg %.1f ms  max %.1f ms  over 16.7 ms: %d", gaps.count, Double(gaps.count) / secs,
-               gaps.reduce(0, +) / Double(gaps.count), gaps.max()!, gaps.filter { $0 > 17.5 }.count))
-  }
+  if !gaps.isEmpty { out(frameSummary(Array(gaps), seconds: secs)) }
   out(String(format: "main thread: task %.1f ms  script %.1f ms  layout %.1f ms (%.0f×)  style %.1f ms (%.0f×)",
              d("TaskDuration") * 1000, d("ScriptDuration") * 1000, d("LayoutDuration") * 1000, d("LayoutCount"),
              d("RecalcStyleDuration") * 1000, d("RecalcStyleCount")))
@@ -189,31 +195,12 @@ case "perf":
              (b["JSHeapTotalSize"] ?? 0) / 1048576, b["Nodes"] ?? 0, b["JSEventListeners"] ?? 0, b["Documents"] ?? 0))
 case "net":
   let secs = Double(params.first(where: { Double($0) != nil }) ?? "3") ?? 3
-  var reqs: [String: NetRequest] = [:], order: [String] = []
-  cdp.onEvent = { method, p in
-    let id = p["requestId"] as? String ?? ""
-    switch method {
-    case "Network.requestWillBeSent":
-      if reqs[id] == nil { order.append(id) }
-      var r = reqs[id] ?? NetRequest(); r.url = (p["request"] as? [String: Any])?["url"] as? String ?? ""
-      r.type = p["type"] as? String ?? ""; r.start = p["timestamp"] as? Double ?? 0; reqs[id] = r
-    case "Network.responseReceived":
-      let resp = p["response"] as? [String: Any] ?? [:]
-      reqs[id]?.status = resp["status"] as? Int ?? 0
-      reqs[id]?.source = (resp["fromServiceWorker"] as? Bool) == true ? "service-worker" : (resp["fromDiskCache"] as? Bool) == true ? "disk-cache"
-        : (resp["fromPrefetchCache"] as? Bool) == true ? "prefetch-cache" : "network"
-    case "Network.requestServedFromCache": reqs[id]?.source = "memory-cache"
-    case "Network.loadingFinished":
-      reqs[id]?.end = p["timestamp"] as? Double ?? 0; reqs[id]?.bytes = Int(p["encodedDataLength"] as? Double ?? 0)
-    case "Network.loadingFailed":
-      reqs[id]?.end = p["timestamp"] as? Double ?? 0; reqs[id]?.error = p["errorText"] as? String ?? "failed"
-    default: break
-    }
-  }
+  var log = NetLog()
+  cdp.onEvent = { method, p in log.record(method, p) }
   cdp.call("Network.enable")
   if params.contains("reload") { cdp.call("Page.reload") }
   cdp.pump(secs)
-  printRequests(order, reqs, pageURL: page.url, seconds: secs)
+  log.print(pageURL: page.url, seconds: secs)
 case "network":
   // Network conditions for the page and every service worker of its origin, held while this process lives
   // (DevTools drops emulation when its client disconnects). Arguments: offline | LATENCY_MS DOWN UP (bytes/s).

@@ -17,17 +17,10 @@ func mode() -> Mode {
 func listener(_ port: UInt16) -> Int32 {
   let fd = socket(AF_INET, SOCK_STREAM, 0)
   var on: Int32 = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
-  var addr = sockaddr_in(); addr.sin_family = sa_family_t(AF_INET); addr.sin_port = port.bigEndian; addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+  var addr = loopback(port)
   guard withUnsafePointer(to: &addr, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }) == 0,
         listen(fd, 64) == 0 else { die("port \(port) is in use") }
   return fd
-}
-func connectTarget() -> Int32? {
-  let fd = socket(AF_INET, SOCK_STREAM, 0)
-  var addr = sockaddr_in(); addr.sin_family = sa_family_t(AF_INET); addr.sin_port = targetPort.bigEndian; addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-  let ok = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } } == 0
-  if !ok { close(fd) }
-  return ok ? fd : nil
 }
 /// Copies one direction. A burst after a quiet moment (a new request or response) waits one latency; every
 /// chunk then takes as long as the bandwidth allows.
@@ -55,7 +48,7 @@ let server = listener(listenPort)
 while true {
   let client = accept(server, nil, nil)
   if client < 0 { continue }
-  guard !mode().offline, let upstream = connectTarget() else { close(client); continue }
+  guard !mode().offline, let upstream = connectLocal(targetPort) else { close(client); continue }
   Thread.detachNewThread { pipe(client, upstream, upstream: true); }
   Thread.detachNewThread { pipe(upstream, client, upstream: false); close(upstream); close(client) }
 }

@@ -1,35 +1,35 @@
 #!/usr/bin/env bash
 # mobile: one interface for iOS simulators and Android emulators.
-#   mobile [ios|android] COMMAND [ARGS]
-# Platform: the first argument, else $MOBILE_PLATFORM, else whichever one is running. Device: $MOBILE_DEVICE
-# (UDID / adb serial), else the only booted one (several: it stops and lists them). Coordinates are points (= CSS px) as currently shown.
+#   mobile [ios|android] COMMAND [ARGS]      platform and device choice, units: SKILL.md
 #
-# Device     devices · boot NAME · size · shot [px] · record start [FILE] | stop · sheet VIDEO [n] · gif VIDEO [fps]
+# Device     devices · boot NAME · size · shot [px] · record start [FILE] | stop
+#            sheet VIDEO [frames] [start] [end] · gif VIDEO [fps] [width] [start] [end]
 # Touch      tap X Y [hold] · doubletap X Y · swipe X1 Y1 X2 Y2 [sec] [hold] · pinch CX CY R1 R2 [sec]
 #            rotate CX CY R DEG [sec] · twofinger X1 Y1 X2 Y2 [sec] · edge left|right|top|bottom|topright [sec]
 #            gesture "down X Y [X2 Y2]; move X Y [X2 Y2] [sec]; hold SEC; run CMD; up"   (run: a mobile command, else shell)
 # Keys       button NAME [hold] · buttons · type TEXT · key CODE
-# Screen     text · taptext LABEL [waitSec] [exact] · orient portrait|landscape-left|landscape-right|pud · hinge [DEG]
-# Apps       open URL · launch ID · kill ID · apps · openapp LABEL · install APP.app|APK · uninstall ID|WEBAPP|chrome-shortcuts · clipboard [TEXT]
-# Settings   appearance light|dark · contrast enabled|disabled · textsize NAME · locale de-DE · location LAT LON · statusbar [clean|clear]
-# Web        pages · eval [-p M] JS · console [-p M] [sec] · reload · tapel [-p M] SELECTOR · perf [-p M] [sec] · frames [-p M] start [ms]|stop
-#            net [-p M] [sec] [reload] · sw [list|update|unregister] · reset-site · network offline|slow-3g|fast-3g|4g|online|stop [DEV_PORT]
-#            push-permission [APP] · push TITLE [BODY] [APP]
-# Stats      stats [MATCH] · mem MATCH|PID|PACKAGE
-# Options    MOBILE_SHOW_TOUCHES=1 (touch indicators) · MOBILE_FRAME=0 (iOS: no device frame) · MOBILE_DISPLAY=N (iOS screen)
+# Screen     text · taptext LABEL [waitSec] [exact] · orient portrait|landscape-left|landscape-right|pud (iOS: |faceup|facedown)
+#            hinge [DEG [sec]] (Android: hinge DEG)
+# Apps       open URL · launch ID · kill ID · apps · openapp LABEL · install APP.app|APK · install-pwa URL · webapps (iOS)
+#            uninstall ID|WEBAPP|chrome-shortcuts · clipboard [TEXT]
+# Settings   appearance light|dark · contrast enabled|disabled · textsize NAME · locale de-DE · location LAT LON (iOS: |clear)
+#            statusbar [clean|clear]
+# Web        pages · eval [-p M] JS · console [-p M] [sec] · reload · tapel [-p M] SELECTOR · perf [-p M] [sec]
+#            frames [-p M] start [ms] | stop · net [-p M] [sec] [reload] · sw [-p M] [list|update|unregister] · reset-site [-p M]
+#            network offline|slow-3g|fast-3g|4g|online (iOS: network PROFILE DEV_PORT the first time; network stop)
+#            push-permission [APP] · push TITLE [BODY] [APP]   (APP: an iOS web app)
+# Stats      stats [MATCH] · mem MATCH|PID [footprint|vmmap|heap] (Android: mem PACKAGE)
+# Options    MOBILE_SHOW_TOUCHES=1 (touch indicators) · MOBILE_FRAME=0 (no device frame) · MOBILE_DISPLAY=N (iOS screen)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 source "$ROOT/lib/common.sh"
-
-running_ios() { xcrun simctl list devices booted 2>/dev/null | grep -q Booted; }
-running_android() { [[ -x "$SDK/platform-tools/adb" ]] && "$SDK/platform-tools/adb" devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { f = 1 } END { exit !f }'; }
 
 platform="${MOBILE_PLATFORM:-}"
 case "${1:-}" in ios|android) platform="$1"; shift ;; esac
 cmd="${1:-help}"; shift || true
 if [[ "$cmd" == help || "$cmd" == -h ]]; then sed -n '2,/^set /p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit; fi
 if [[ -z "$platform" ]]; then
-  ios=0; android=0; running_ios && ios=1; running_android && android=1
+  ios=0; android=0; [[ -n "$(booted_ios)" ]] && ios=1; [[ -n "$(android_devices)" ]] && android=1
   (( ios + android == 1 )) || die "$( (( ios + android )) && echo "both platforms are running" || echo "nothing is running"): say which — mobile ios|android $cmd …"
   (( ios )) && platform=ios || platform=android
 fi

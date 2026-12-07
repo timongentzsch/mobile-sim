@@ -27,3 +27,16 @@ func size(_ s: String?) -> (Double, Double)? {
   let v = (s ?? "").split(separator: "x").compactMap { Double($0) }
   return v.count == 2 ? (v[0], v[1]) : nil
 }
+/// 127.0.0.1:port, for bind and connect.
+func loopback(_ port: UInt16) -> sockaddr_in {
+  var addr = sockaddr_in(); addr.sin_family = sa_family_t(AF_INET); addr.sin_port = port.bigEndian; addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+  return addr
+}
+/// A TCP connection to 127.0.0.1:port, or nil.
+func connectLocal(_ port: UInt16) -> Int32? {
+  let fd = socket(AF_INET, SOCK_STREAM, 0)
+  var addr = loopback(port)
+  let ok = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } } == 0
+  if !ok { close(fd) }
+  return ok ? fd : nil
+}
