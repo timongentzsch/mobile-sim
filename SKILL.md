@@ -1,6 +1,6 @@
 ---
 name: mobile-sim
-description: Drives iOS simulators (Xcode DeviceHub) and Android emulators through one headless command — touch, multi-finger and scripted gestures, edge gestures, buttons, typing, rotation, foldables (iPhone Duo hinge), screenshots, video/GIF/contact sheets with touch indicators, on-screen text lookup, settings, per-process stats — plus the browser debugger (Safari Web Inspector / Chrome DevTools): JavaScript, console, performance, network log, service workers, site reset, push, offline and throttled networks. Use for PWA / web app development and testing on simulated phones, or any task that operates or inspects a simulated iPhone or Android device.
+description: Drives iOS simulators (Xcode DeviceHub) and Android emulators through one headless command — touch, multi-finger and scripted gestures, edge gestures, buttons, typing, rotation, foldables (iPhone Duo hinge), screenshots in the device frame, video/GIF/contact sheets with touch indicators, on-screen text lookup, settings, app and Home Screen web-app install, per-process stats — plus the browser debugger (Safari Web Inspector / Chrome DevTools): JavaScript, console, performance, slow-frame timing, network log, service workers, site reset, push, offline and throttled networks. Use for PWA / web app development and testing on simulated phones, or any task that operates or inspects a simulated iPhone or Android device.
 license: MIT
 ---
 
