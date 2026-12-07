@@ -14,12 +14,11 @@ func getJSON(_ path: String) -> Any? {
   guard let data = try? Data(contentsOf: URL(string: "http://127.0.0.1:\(port)\(path)")!) else { return nil }
   return try? JSONSerialization.jsonObject(with: data)
 }
-struct Target { let id, type, url, title, ws: String }
+struct Target { let type, url, title, ws: String }
 func targets() -> [Target] {
   ((getJSON("/json") as? [[String: Any]]) ?? []).compactMap { t in
     guard let ws = t["webSocketDebuggerUrl"] as? String else { return nil }
-    return Target(id: t["id"] as? String ?? "", type: t["type"] as? String ?? "", url: t["url"] as? String ?? "",
-                  title: t["title"] as? String ?? "", ws: ws)
+    return Target(type: t["type"] as? String ?? "", url: t["url"] as? String ?? "", title: t["title"] as? String ?? "", ws: ws)
   }
 }
 
@@ -63,22 +62,12 @@ final class CDP {
   // instead of ending the command.
   @discardableResult func call(_ method: String, _ params: [String: Any] = [:], timeout: Double = 15, probe: Bool = false) -> [String: Any] {
     let id = send(method, params)
-    let deadline = Date().addingTimeInterval(timeout)
-    while true {
-      lock.lock()
-      let pending = events; events = []
-      let reply = replies.removeValue(forKey: id)
-      let gone = closed
-      if pending.isEmpty && reply == nil && !gone { _ = lock.wait(until: min(deadline, Date().addingTimeInterval(0.2))) }
-      lock.unlock()
-      pending.forEach { onEvent($0.0, $0.1) }
-      if let reply {
-        if let e = reply["error"] as? [String: Any] { if probe { return [:] }; die("\(method): \(e["message"] ?? e)") }
-        return reply["result"] as? [String: Any] ?? [:]
-      }
-      if gone { if probe { return [:] }; die("connection closed") }
-      if Date() > deadline { if probe { return [:] }; die("\(method) timed out") }
-    }
+    func take() -> [String: Any]? { lock.lock(); defer { lock.unlock() }; return replies.removeValue(forKey: id) }
+    var reply: [String: Any]?
+    pump(timeout) { reply = take(); return reply != nil }
+    guard let reply = reply ?? take() else { if probe { return [:] }; die(closed ? "connection closed" : "\(method) timed out") }
+    if let e = reply["error"] as? [String: Any] { if probe { return [:] }; die("\(method): \(e["message"] ?? e)") }
+    return reply["result"] as? [String: Any] ?? [:]
   }
   // Delivers events for `secs` (or until `done`).
   func pump(_ secs: Double, _ done: () -> Bool = { false }) {

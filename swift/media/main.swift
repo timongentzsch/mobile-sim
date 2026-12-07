@@ -43,6 +43,14 @@ func rotated(_ img: CGImage, quarterTurns q: Int) -> CGImage {   // q > 0: clock
   ctx.draw(img, in: CGRect(x: -CGFloat(img.width) / 2, y: -CGFloat(img.height) / 2, width: CGFloat(img.width), height: CGFloat(img.height)))
   return ctx.makeImage()!
 }
+func image(_ url: URL) -> CGImage? { CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) } }
+/// The image with a dot per finger (points on a screen of `screen` points).
+func withTouches(_ img: CGImage, _ points: [CGPoint], screen: CGSize, releasing: Bool = false) -> CGImage {
+  let ctx = rgbContext(img.width, img.height), frame = CGRect(x: 0, y: 0, width: img.width, height: img.height)
+  ctx.draw(img, in: frame)
+  drawTouches(ctx, points, frame: frame, screen: screen, releasing: releasing)
+  return ctx.makeImage()!
+}
 func write(_ img: CGImage, _ type: UTType) {
   let dest = CGImageDestinationCreateWithURL(output as CFURL, type.identifier as CFString, 1, nil)!
   CGImageDestinationAddImage(dest, img, nil)
@@ -50,7 +58,7 @@ func write(_ img: CGImage, _ type: UTType) {
 }
 
 if mode == "text" {
-  guard let src = CGImageSourceCreateWithURL(input as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { die("cannot read \(input.path)") }
+  guard let img = image(input) else { die("cannot read \(input.path)") }
   let request = VNRecognizeTextRequest()
   request.recognitionLevel = .accurate
   request.usesLanguageCorrection = false
@@ -64,7 +72,7 @@ if mode == "text" {
   exit(0)
 }
 if mode == "black" {
-  guard let src = CGImageSourceCreateWithURL(input as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { exit(2) }
+  guard let img = image(input) else { exit(2) }
   let ctx = CGContext(data: nil, width: 48, height: 48, bitsPerComponent: 8, bytesPerRow: 48, space: CGColorSpaceCreateDeviceGray(),
                       bitmapInfo: CGImageAlphaInfo.none.rawValue)!
   ctx.draw(img, in: CGRect(x: 0, y: 0, width: 48, height: 48))
@@ -72,13 +80,8 @@ if mode == "black" {
   exit(px.contains { $0 > 8 } ? 1 : 0)
 }
 if mode == "mark" {
-  guard args.count >= 5, let src = CGImageSourceCreateWithURL(input as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil)
-  else { die("mark IN.png OUT.png WxH \"x,y;...\"") }
-  let wh = args[3].split(separator: "x").compactMap { Double($0) }
-  let ctx = rgbContext(img.width, img.height), frame = CGRect(x: 0, y: 0, width: img.width, height: img.height)
-  ctx.draw(img, in: frame)
-  drawTouches(ctx, parsePoints(args[4]), frame: frame, screen: CGSize(width: wh[0], height: wh[1]))
-  write(ctx.makeImage()!, .png); print(output.path); exit(0)
+  guard args.count >= 5, let img = image(input), let (w, h) = size(args[3]) else { die("mark IN.png OUT.png WxH \"x,y;...\"") }
+  write(withTouches(img, parsePoints(args[4]), screen: CGSize(width: w, height: h)), .png); print(output.path); exit(0)
 }
 
 if mode == "bezel" {
@@ -87,7 +90,7 @@ if mode == "bezel" {
   // values are in display pixels (WIDTH_DP × DENSITY wide in portrait; the screenshot may be smaller): the
   // screen's corner RADIUS (0, as emulators report: a typical one) and the display cutout as `dumpsys window`
   // gives it (CUTOUT: an SVG path, x from the centre unless @left/@right, y from the top or @bottom, @dp units).
-  guard args.count >= 6, let src = CGImageSourceCreateWithURL(input as CFURL, nil), var shot = CGImageSourceCreateImageAtIndex(src, 0, nil),
+  guard args.count >= 6, var shot = image(input),
         let widthDp = Double(args[4]), let density = Double(args[5]), let reported = Double(args[6])
   else { die("bezel IN.png OUT.png ORIENTATION WIDTH_DP DENSITY RADIUS_PX [CUTOUT]") }
   let orient = args[3], toPortrait = orient == "landscape-left" ? 1 : orient == "landscape-right" ? -1 : orient == "pud" ? 2 : 0
@@ -125,8 +128,7 @@ if mode == "frame" {
   // DeviceHub chrome: a nine-slice bezel (corner PDFs, 1-pt edge PDFs stretched) around the screen, plus
   // button PDFs anchored to the sides (chrome.json "images" and "inputs"). Composed in portrait, in points
   // scaled to the screenshot's pixels, then turned to match the screenshot's orientation.
-  guard args.count >= 5, let src = CGImageSourceCreateWithURL(input as CFURL, nil), var shot = CGImageSourceCreateImageAtIndex(src, 0, nil)
-  else { die("frame IN.png OUT.png CHROME_DIR ORIENTATION [SCALE]") }
+  guard args.count >= 5, var shot = image(input) else { die("frame IN.png OUT.png CHROME_DIR ORIENTATION [SCALE]") }
   let dir = URL(fileURLWithPath: args[3]).appendingPathComponent("Contents/Resources")
   guard let data = try? Data(contentsOf: dir.appendingPathComponent("chrome.json")),
         let chrome = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let images = chrome["images"] as? [String: Any]
@@ -222,8 +224,8 @@ if env["MOBILE_SHOW_TOUCHES"] == "1" {
     guard f.count >= 6, let t = Double(f[0]), let ph = Int(f[1]), let x = Double(f[2]), let y = Double(f[3]) else { continue }
     var pts = [CGPoint(x: x, y: y)]
     if f.count >= 7, let x2 = Double(f[4]), let y2 = Double(f[5]) { pts.append(CGPoint(x: x2, y: y2)) }
-    let wh = f.last!.split(separator: "x").compactMap { Double($0) }
-    touches.append(Touch(t: t, phase: ph, points: pts, screen: CGSize(width: wh.first ?? 1, height: wh.last ?? 1)))
+    let (w, h) = size(f.last) ?? (1, 1)
+    touches.append(Touch(t: t, phase: ph, points: pts, screen: CGSize(width: w, height: h)))
   }
   if videoStart == 0 { touches = [] }
   // Dots show where the finger really was at each frame's time; content that trails them is the app's
@@ -238,10 +240,7 @@ func fingersAt(_ t: Double) -> (Touch, Bool)? {
 }
 func overlay(_ img: CGImage, at t: Double) -> CGImage {
   guard let (touch, releasing) = fingersAt(t) else { return img }
-  let ctx = rgbContext(img.width, img.height), frame = CGRect(x: 0, y: 0, width: img.width, height: img.height)
-  ctx.draw(img, in: frame)
-  drawTouches(ctx, touch.points, frame: frame, screen: touch.screen, releasing: releasing)
-  return ctx.makeImage()!
+  return withTouches(img, touch.points, screen: touch.screen, releasing: releasing)
 }
 
 let asset = AVURLAsset(url: input)
