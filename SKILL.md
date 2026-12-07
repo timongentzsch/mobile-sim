@@ -2,6 +2,7 @@
 name: mobile-sim
 description: Drives iOS simulators (Xcode DeviceHub) and Android emulators through one headless command — touch, multi-finger and scripted gestures, edge gestures, buttons, typing, rotation, foldables (iPhone Duo hinge), screenshots in the device frame, video/GIF/contact sheets with touch indicators, on-screen text lookup, settings, app and Home Screen web-app install, per-process stats — plus the browser debugger (Safari Web Inspector / Chrome DevTools): JavaScript, console, performance, slow-frame timing, network log, service workers, site reset, push, offline and throttled networks. Use for PWA / web app development and testing on simulated phones, or any task that operates or inspects a simulated iPhone or Android device.
 license: MIT
+compatibility: macOS on Apple silicon with Xcode (iOS simulator runtime); for Android, the Android SDK (emulator, platform-tools). Helpers compile on first use with Xcode's swiftc.
 ---
 
 # mobile-sim
@@ -13,7 +14,7 @@ license: MIT
 
 - Platform: the first argument, else `MOBILE_PLATFORM`, else whichever one is running. Device: `MOBILE_DEVICE` (UDID / adb serial), else the only booted one — with several booted it stops and lists them (another session may be driving one).
 - Coordinates are **points as currently shown** on both platforms (iOS points, Android dp) — the same units as CSS px in the page, so `getBoundingClientRect` values, `text` output and `tap` agree. `size` prints width, height and the pixel scale (screenshot px = points × scale).
-- Every command exits non-zero with a reason. Helpers compile on first use (Xcode's `swiftc`); nothing else is installed.
+- Every command exits non-zero with a reason.
 - Setup (Xcode runtime, Android SDK and AVD without Android Studio): [README.md › Requirements](README.md#requirements). Then `mobile ios boot "iPhone 18 Pro Max"` / `mobile android boot medium_phone`. First Chrome start on Android: `mobile taptext "Use without an account"`, then `No thanks`, `Got it`.
 
 ## Commands
@@ -32,7 +33,7 @@ license: MIT
 | Stats | `stats [MATCH]` (per process) · `mem MATCH\|PID [footprint\|vmmap\|heap]` (iOS: the busiest match unless a pid is given) · `mem PACKAGE` (Android: meminfo) |
 | Video | `record start [FILE]` · `record stop` · `sheet VIDEO [frames] [start] [end]` (one labelled grid image) · `gif VIDEO [fps] [width] [start] [end]` |
 
-`-p M` picks a page by URL or title; default: the page on screen (iOS, right after `openapp`: it waits up to 5 s for the app's page to load rather than take a Safari tab behind it; Android tells an installed app's page from Chrome tabs by the activity in front). `MOBILE_SHOW_TOUCHES=1`: touch indicators (iOS draws dots on sheets/GIFs and on `shot` inside `gesture … run`; Android shows its own dots in recordings).
+`-p M` picks a page by URL or title; default: the page on screen (iOS, right after `openapp`: it waits up to 5 s for the app's page to load rather than take a Safari tab behind it; Android tells an installed app's page from Chrome tabs by the activity in front). `MOBILE_SHOW_TOUCHES=1`: touch indicators (iOS draws dots on sheets/GIFs and on `shot` inside `gesture … run`; Android shows its own dots in recordings). `MOBILE_DISPLAY=N`: the iOS display `shot`, `text` and `record` use (default: the live one).
 
 ## Working efficiently
 
