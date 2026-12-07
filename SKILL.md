@@ -10,7 +10,7 @@ compatibility: macOS on Apple silicon with Xcode (iOS simulator runtime); for An
 ```
 <this skill's folder>/mobile [ios|android] COMMAND [ARGS]      # `mobile help` lists every command
 ```
-(e.g. `~/.claude/skills/mobile-sim/mobile` or `~/.codex/skills/mobile-sim/mobile`)
+(`<this skill's folder>` is the directory holding this SKILL.md, e.g. `~/.agents/skills/mobile-sim`)
 
 - Platform: the first argument, else `MOBILE_PLATFORM`, else whichever one is running. Device: `MOBILE_DEVICE` (UDID / adb serial), else the only booted one — with several booted it stops and lists them (another session may be driving one).
 - Coordinates are **points as currently shown** on both platforms (iOS points, Android dp) — the same units as CSS px in the page, so `getBoundingClientRect` values, `text` output and `tap` agree. `size` prints width, height and the pixel scale (screenshot px = points × scale).

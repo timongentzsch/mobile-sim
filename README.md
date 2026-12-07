@@ -1,6 +1,6 @@
 # mobile-sim
 
-Drive iOS simulators and Android emulators from the command line, headless, through one interface — built as an agent skill for [Claude Code](https://claude.com/claude-code) and [Codex](https://github.com/openai/codex), and usable on its own.
+Drive iOS simulators and Android emulators from the command line, headless, through one interface — built as an [Agent Skill](https://agentskills.io) for any agent that reads `SKILL.md` (Claude Code, Codex, OpenCode and others), and usable on its own.
 
 ```sh
 mobile ios open http://localhost:8080/        # Safari in the iOS simulator
@@ -41,7 +41,7 @@ Nothing else is installed: the helpers are small Swift programs compiled on firs
 
 ## Install
 
-For Claude Code and Codex at once (links one checkout into `~/.claude/skills` and `~/.codex/skills`, for whichever is installed):
+One checkout in `~/.agents/skills`, where Codex, OpenCode and other Agent Skills clients look, linked into `~/.claude/skills` for Claude Code when it is installed:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/timongentzsch/mobile-sim/main/install.sh | bash
@@ -50,12 +50,11 @@ curl -fsSL https://raw.githubusercontent.com/timongentzsch/mobile-sim/main/insta
 Or by hand:
 
 ```sh
-git clone https://github.com/timongentzsch/mobile-sim.git ~/.local/share/mobile-sim
-ln -s ~/.local/share/mobile-sim ~/.claude/skills/mobile-sim   # Claude Code
-ln -s ~/.local/share/mobile-sim ~/.codex/skills/mobile-sim    # Codex
+git clone https://github.com/timongentzsch/mobile-sim.git ~/.agents/skills/mobile-sim   # Codex, OpenCode, …
+ln -s ~/.agents/skills/mobile-sim ~/.claude/skills/mobile-sim                           # Claude Code
 ```
 
-Update by running the installer again (or `git pull` in the checkout). Use it directly as `~/.local/share/mobile-sim/mobile`, or put that folder on your `PATH`.
+Update by running the installer again (or `git pull` in the checkout). Use it directly as `~/.agents/skills/mobile-sim/mobile`, or put that folder on your `PATH`.
 
 ## Quick start
 
