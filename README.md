@@ -19,8 +19,8 @@ It was made for PWA development: touch the app like a person would, read and run
 | Touch | tap, swipe, drag, pinch, rotate, two-finger, edge gestures, scripted multi-step gestures that keep fingers down | same |
 | Keys and device | hardware buttons, typing, rotation, iPhone Duo hinge (both screens) | buttons, typing, rotation, foldable AVDs |
 | Screen | screenshots in the device frame, recordings, contact sheets and GIFs with touch indicators, text lookup by OCR | screenshots in a plain phone body, recordings with touch dots, accessibility tree |
-| Browser debugger | Safari Web Inspector: eval, console, timelines, network log | Chrome DevTools: eval, console, frame timing, network log |
-| PWA | service workers, site reset, offline and throttled networks (local proxy), notifications from the installed web app | service workers, site reset, offline and throttled networks, push into the service worker |
+| Browser debugger | Safari Web Inspector: eval, console, timelines, frame timing, network log | Chrome DevTools: eval, console, frame timing, network log |
+| PWA | install to the Home Screen through Safari's own flow, service workers, site reset, offline and throttled networks (local proxy), notifications from the installed web app | install through Chrome's own flow, service workers, site reset, offline and throttled networks, push into the service worker |
 | Settings, apps | dark mode, text size, contrast, locale, location, clean status bar, clipboard, native app install | same |
 | Stats | CPU, memory, energy per process; footprint/vmmap/heap | top, meminfo |
 
