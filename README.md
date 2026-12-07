@@ -94,6 +94,8 @@ bin/              built helpers (not in git; rebuilt when a source is newer)
 
 State lives in `$TMPDIR/mobile-sim/`, per device (`<device>.shot.png`, `<device>.rec`, …), so sessions on different devices don't overwrite each other.
 
+`evals/triggers.json` lists prompts that should and shouldn't load the skill; `python3 evals/run_triggers.py` measures how often an agent (Claude Code or Codex) loads it.
+
 ## Limits
 
 What each simulator can't do is listed in [SKILL.md › Limits](SKILL.md#limits). Built and tested with Xcode 27.2 (iOS 27.2 runtime) and an Android 16 emulator; simulator internals change between Xcode releases.
