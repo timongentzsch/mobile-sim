@@ -2,7 +2,6 @@
 
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"   # the Xcode in use (simhid loads its CoreSimulator)
 THROTTLE_PORT=8900     # `network`: the throttled origin, http://localhost:8900/
-JS_STANDALONE="matchMedia('(display-mode: standalone)').matches"
 img_size() { sips -g pixelWidth -g pixelHeight "$1" | awk '/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { print w, h }'; }
 
 platform_init() {
@@ -18,7 +17,7 @@ platform_init() {
 # simdev runs inside the simulator; signed with the entitlement SpringBoard's display service checks.
 build_simdev() {
   local bin="$ROOT/bin/simdev" src="$ROOT/swift/simdev"
-  [[ -x "$bin" && ! "$src/main.m" -nt "$bin" && ! "$src/simdev.entitlements" -nt "$bin" ]] && return
+  stale simdev "$src"/* || return 0
   xcrun -sdk iphonesimulator clang -fobjc-arc -O2 -arch arm64 -mios-simulator-version-min=17.0 -framework Foundation -framework CoreMotion \
     -Wl,-sectcreate,__TEXT,__entitlements,"$src/simdev.entitlements" "$src/main.m" -o "$bin" && codesign -f -s - "$bin" 2>/dev/null \
     || die "failed to build simdev"
@@ -68,10 +67,7 @@ cmd_boot() {
 cmd_size() { echo "$(hid size) $(hid scale)"; }
 
 # Input
-cmd_button() { hid button "$@"; }
-cmd_buttons() { hid buttons; }
-cmd_type() { hid type "$@"; }
-cmd_key() { hid key "$@"; }
+for c in button buttons type key; do eval "cmd_$c() { hid $c \"\$@\"; }"; done
 
 cmd_orient() {
   local o="${1:-}" wide
@@ -168,10 +164,9 @@ sheet_step() {   # $1 label, $2 row|exact|"", $3 what must show next ("": none),
   die "\"$1\" did not open \"$3\" (try: text, shot)"
 }
 cmd_install_pwa() {
-  local url="${1:?install-pwa URL}" host clips before w h x y hx f new title i text
+  local url="${1:?install-pwa URL}" host before w h x y hx f new title where i text
   host=${url#*://}; host=${host%%[/:?#]*}
-  clips=$(clips_dir)
-  before=$({ ls -d "$clips"/*.webclip 2>/dev/null || true; } | sort)
+  before=$(web_clips)
   read -r w h <<< "$(hid size)"; (( w < h )) || die "install-pwa needs portrait (orient portrait)"
   # The page menu button: OCR reads its icon as "=" left of the address; else its place across iPhone widths
   # (a screen with a status column, as the Duo's outer one, moves it, so the glyph is tried first).
@@ -203,30 +198,29 @@ cmd_install_pwa() {
   local try; for try in 1 2 3 4; do
     sleep 1; tap_text 4 exact Add >/dev/null
     for i in $(seq 8); do
-      new=$(comm -13 <(echo "$before") <({ ls -d "$clips"/*.webclip 2>/dev/null || true; } | sort) | while read -r c; do if [[ -f "$c/Info.plist" ]]; then echo "$c"; fi; done | awk 'NR == 1')
+      new=$(web_clips | grep -vxF "$before" | awk 'NR == 1') || true
       [[ -n "$new" ]] && break 2; sleep 0.5
     done
   done
   [[ -n "$new" ]] || die "no new web app after Add (try: text, shot)"
-  title=$(clip_value "$new" Title); sleep 2   # SpringBoard places the icon a moment later
-  echo "installed web app \"$title\" ($(clip_value "$new" URL)): openapp \"$title\""
-}
-cmd_webapps() {   # installed web apps, newest first: title, URL
-  local c
-  for c in $(ls -td "$(clips_dir)"/*.webclip 2>/dev/null); do
-    if [[ -f "$c/Info.plist" ]]; then printf '%s\t%s\n' "$(clip_value "$c" Title)" "$(clip_value "$c" URL)"; fi   # no Info.plist: an Add sheet left open
-  done
+  IFS=$'\t' read -r _ title where <<< "$new"; sleep 2   # SpringBoard places the icon a moment later
+  echo "installed web app \"$title\" ($where): openapp \"$title\""
 }
 # Installed web apps are web clips in the simulator's data folder; each has its own push bundle id.
 clips_dir() { echo "$(xcrun simctl getenv "$MOBILE_DEVICE" HOME)/Library/WebClips"; }
 clip_value() { plutil -extract "$2" raw "$1/Info.plist" 2>/dev/null; }
+# Installed web apps, newest first: "folder<TAB>title<TAB>URL". A folder without Info.plist is not one (yet): an
+# Add sheet still open, or iOS still writing it.
+web_clips() {
+  local c
+  for c in $(ls -td "$(clips_dir)"/*.webclip 2>/dev/null); do
+    if [[ -f "$c/Info.plist" ]]; then printf '%s\t%s\t%s\n' "$c" "$(clip_value "$c" Title)" "$(clip_value "$c" URL)"; fi
+  done
+}
+cmd_webapps() { web_clips | cut -f2-; }
 web_clip() {   # $1: title or URL part (empty: newest) -> clip folder
   local c t u
-  for c in $(ls -td "$(clips_dir)"/*.webclip 2>/dev/null); do
-    [[ -f "$c/Info.plist" ]] || continue   # iOS may still be writing a new one
-    t=$(clip_value "$c" Title || true); u=$(clip_value "$c" URL || true)
-    [[ -z "${1:-}" || "$t" == "$1" || "$u" == *"$1"* ]] && { echo "$c"; return; }
-  done
+  while IFS=$'\t' read -r c t u; do [[ -z "${1:-}" || "$t" == "$1" || "$u" == *"$1"* ]] && { echo "$c"; return; }; done < <(web_clips)
   die "no installed web app${1:+ matching \"$1\"} (SKILL.md: PWA loop)"
 }
 cmd_install() { xcrun simctl install "$MOBILE_DEVICE" "${1:?install APP.app}" && echo "installed $(plutil -extract CFBundleIdentifier raw "$1/Info.plist" 2>/dev/null || echo "$1")"; }
@@ -298,7 +292,7 @@ cmd_push_permission() {
   local clip title state; clip=$(web_clip "${1:-}"); title=$(clip_value "$clip" Title)
   cmd_openapp "$title" >/dev/null
   # Wait for the app's own (standalone) page, then ask as a user gesture and answer the prompt.
-  for _ in $(seq 10); do web eval "$JS_STANDALONE && document.readyState == 'complete'" 2>/dev/null | grep -q true && break; sleep 2; done
+  for _ in $(seq 10); do web eval "matchMedia('(display-mode: standalone)').matches && document.readyState == 'complete'" 2>/dev/null | grep -q true && break; sleep 2; done
   state=$(ask_notifications); echo "$title notifications: $state"
   [[ "$state" == granted ]] || die "a refusal stays until the app is removed (uninstall, add it again)"
 }

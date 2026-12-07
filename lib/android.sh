@@ -3,18 +3,19 @@
 
 adb() { "$ADB" -s "$MOBILE_DEVICE" "$@"; }
 ash() { adb shell "$@" | tr -d '\r'; }   # device shell, without the CRs adb adds
+ORIENTS=(portrait landscape-left pud landscape-right)   # by Android rotation (0-3)
 
 platform_init() {
   [[ -n "$ADB" ]] || die "no adb (Android SDK platform-tools)"
   use_device "$(android_devices)" "no Android device (mobile android boot AVD)"
   build droidhid; build droidweb; build media
   # One round trip: screen size (an override line comes last and wins), density, rotation, SDK level.
-  local px density rot orients=(portrait landscape-left pud landscape-right)
+  local px density rot
   read -r px density rot SDK_LEVEL <<< "$(ash 'wm size; wm density; dumpsys window displays | grep -o "mRotation=[0-3]"; getprop ro.build.version.sdk' |
     awk -F'[:=] *' '/size/ { s = $2 } /density/ { d = $2 } /mRotation/ && r == "" { r = $2 } /^[0-9]+$/ { v = $1 } END { print s, d, r, v }')"
   SCALE=$(awk -v d="$density" 'BEGIN { printf "%.4g", d / 160 }')
   export MOBILE_PANEL=$(awk -v s="$px" -v k="$SCALE" 'BEGIN { split(s, a, "x"); printf "%gx%g", a[1] / k, a[2] / k }')
-  export MOBILE_ORIENT="${orients[${rot:-0}]}"
+  export MOBILE_ORIENT="${ORIENTS[${rot:-0}]}"
 }
 hid() {   # touch goes through the emulator console (fingers stay down across steps); a real device has none
   [[ "$MOBILE_DEVICE" == emulator-* ]] || die "touch needs an emulator: $MOBILE_DEVICE has no emulator console"
@@ -101,9 +102,9 @@ cmd_button() {
 cmd_type() { ash input text "$(printf '%s' "${1:?type TEXT}" | sed -e 's/ /%s/g' -e "s/[\"'\`\\\\&|;<>()\$*?]/\\\\&/g")"; }
 cmd_key() { ash input keyevent "${1:?key KEYCODE_…}"; }
 cmd_orient() {
-  local orients=(portrait landscape-left pud landscape-right) i
+  local i
   for i in 0 1 2 3; do
-    if [[ "${orients[$i]}" == "${1:-}" ]]; then
+    if [[ "${ORIENTS[$i]}" == "${1:-}" ]]; then
       ash settings put system accelerometer_rotation 0; ash settings put system user_rotation "$i"
       for _ in $(seq 20); do ash dumpsys window displays | grep "mRotation=$i" >/dev/null && break; sleep 0.2; done   # applied
       sleep 0.5; echo "$1"; return   # let the rotation animation finish

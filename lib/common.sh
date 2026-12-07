@@ -35,16 +35,12 @@ use_device() {
   export MOBILE_DEVICE
 }
 
-# Builds bin/NAME from swift/shared/*.swift + swift/NAME/ when missing or older than its sources.
+# True when bin/NAME is missing or older than one of its sources.
+stale() { local bin="$ROOT/bin/$1" src; shift; [[ -x "$bin" ]] || return 0; for src; do [[ "$src" -nt "$bin" ]] && return 0; done; return 1; }
+# Builds bin/NAME from swift/shared/*.swift + swift/NAME/main.swift when stale.
 build() {
-  local name="$1" bin="$ROOT/bin/$1" src
-  for src in "$ROOT/swift/shared/"*.swift "$ROOT/swift/$name/"*; do
-    [[ -x "$bin" && ! "$src" -nt "$bin" ]] || {
-      xcrun swiftc -O -suppress-warnings -o "$bin" "$ROOT/swift/shared/"*.swift "$ROOT/swift/$name/main.swift" >/dev/null \
-        || die "failed to build $name"
-      return
-    }
-  done
+  stale "$1" "$ROOT/swift/shared/"*.swift "$ROOT/swift/$1/"* || return 0
+  xcrun swiftc -O -suppress-warnings -o "$ROOT/bin/$1" "$ROOT/swift/shared/"*.swift "$ROOT/swift/$1/main.swift" >/dev/null || die "failed to build $1"
 }
 
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
