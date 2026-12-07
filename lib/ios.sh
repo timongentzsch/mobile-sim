@@ -28,7 +28,7 @@ hid() {
   if [[ -n "$rec" ]]; then file="${rec#* }"; export MOBILE_TOUCHLOG="${file%.*}.touches"; fi
   "$ROOT/bin/simhid" "$@"
 }
-web() { "$ROOT/bin/simweb" "$@"; }
+web() { MOBILE_INSPECTOR="$(xcrun simctl getenv "$MOBILE_DEVICE" RWI_LISTEN_SOCKET 2>/dev/null)" "$ROOT/bin/simweb" "$@"; }   # its inspector socket
 dev() { xcrun simctl spawn "$MOBILE_DEVICE" "$ROOT/bin/simdev" "$@"; }
 framed() { [[ "${MOBILE_FRAME:-1}" == 1 && "$DISPLAY_ID" == 1 ]]; }   # frame artwork exists for the main display
 # $2: another display than the live one, or the live one without the frame's corner mask.

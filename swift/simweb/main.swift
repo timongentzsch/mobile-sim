@@ -6,26 +6,17 @@
 // appium/appium-remote-debugger (lib/rpc).
 //
 //   pages · eval [-p MATCH] JS · console [-p MATCH] [sec] · perf [-p MATCH] [sec] · reload · net [-p MATCH] [sec] [reload] · clearcookies
-// MATCH picks a page by URL or title substring (default: MOBILE_PAGE, else the page on screen). Device: MOBILE_DEVICE (UDID).
+// MATCH picks a page by URL or title substring (default: MOBILE_PAGE, else the page on screen).
+// Socket: MOBILE_INSPECTOR, the simulator's RWI_LISTEN_SOCKET (`mobile` passes it).
 import Foundation
 
-guard let cmd = args.first, let udid = env["MOBILE_DEVICE"] else { die("usage: MOBILE_DEVICE=UDID simweb pages|eval|console|perf|reload|net|clearcookies ...") }
+guard let cmd = args.first, let path = env["MOBILE_INSPECTOR"], !path.isEmpty
+else { die("usage: MOBILE_INSPECTOR=SOCKET simweb pages|eval|console|perf|reload|net|clearcookies ... (no socket: is the simulator booted?)") }
 let (match, params) = pageArguments()
 
 // MARK: socket
-func socketPath() -> String {
-  let p = Process(); let pipe = Pipe()
-  p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-  p.arguments = ["simctl", "getenv", udid, "RWI_LISTEN_SOCKET"]
-  p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-  try? p.run(); p.waitUntilExit()
-  let s = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-  guard p.terminationStatus == 0, !s.isEmpty else { die("no inspector socket (is \(udid) booted?)") }
-  return s
-}
 let fd = socket(AF_UNIX, SOCK_STREAM, 0)
 var addr = sockaddr_un(); addr.sun_family = sa_family_t(AF_UNIX)
-let path = socketPath()
 withUnsafeMutableBytes(of: &addr.sun_path) { buf in _ = path.utf8CString.withUnsafeBytes { memcpy(buf.baseAddress!, $0.baseAddress!, min($0.count, buf.count - 1)) } }
 let ok = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
 guard ok == 0 else { die("cannot connect to \(path)") }
